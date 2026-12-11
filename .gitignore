@@ -31,3 +31,6 @@ captures/
 *.log
 *.tmp
 *.swp
+
+# 项目内缓存（依赖/包管理器下载目录，见 AGENTS.md）
+.cache/
