@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.AttendanceSession
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -23,9 +25,10 @@ fun AttendanceSessionConfigScreen(
     onSessionCreated: (AttendanceSession) -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val context = LocalContext.current
     val calendar = Calendar.getInstance()
-    
+
     var date by remember { mutableStateOf("") }
     var startTime by remember { mutableStateOf("") }
     var endTime by remember { mutableStateOf("") }
@@ -39,11 +42,11 @@ fun AttendanceSessionConfigScreen(
         val m = calendar.get(Calendar.MONTH) + 1
         val d = calendar.get(Calendar.DAY_OF_MONTH)
         date = String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
-        
+
         val h = calendar.get(Calendar.HOUR_OF_DAY)
         val min = calendar.get(Calendar.MINUTE)
         startTime = String.format(Locale.US, "%02d:%02d", h, min)
-        
+
         // Default end time 1 hour later
         endTime = String.format(Locale.US, "%02d:%02d", (h + 1) % 24, min)
     }
@@ -51,10 +54,10 @@ fun AttendanceSessionConfigScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Start Session: ${classroom.name}") },
+                title = { Text(strings.startSessionTitle.fill(classroom.name)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -66,7 +69,7 @@ fun AttendanceSessionConfigScreen(
                 .padding(16.dp)
                 .fillMaxSize()
         ) {
-            Text("Configure Attendance Session", style = MaterialTheme.typography.titleLarge)
+            Text(strings.configSession, style = MaterialTheme.typography.titleLarge)
             Spacer(modifier = Modifier.height(24.dp))
 
             // Date Picker
@@ -81,7 +84,7 @@ fun AttendanceSessionConfigScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Date: $date")
+                Text("${strings.dateLabel}: $date")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -97,7 +100,7 @@ fun AttendanceSessionConfigScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Start Time: $startTime")
+                Text("${strings.startTimeLabel}: $startTime")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -113,7 +116,7 @@ fun AttendanceSessionConfigScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("End Time: $endTime")
+                Text("${strings.endTimeLabel}: $endTime")
             }
 
             if (error != null) {
@@ -128,7 +131,7 @@ fun AttendanceSessionConfigScreen(
                 Button(
                     onClick = {
                         if (startTime >= endTime) {
-                            error = "Validation error: Start time must be before end time."
+                            error = strings.timeValidation
                             return@Button
                         }
                         loading = true
@@ -138,7 +141,7 @@ fun AttendanceSessionConfigScreen(
                                 val session = Repository.createAttendanceSession(classroom.classId, date, startTime, endTime)
                                 onSessionCreated(session)
                             } catch (e: Exception) {
-                                error = e.message ?: "Failed to create session"
+                                error = e.message ?: strings.createSessionFailed
                             } finally {
                                 loading = false
                             }
@@ -146,7 +149,7 @@ fun AttendanceSessionConfigScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Start Attendance")
+                    Text(strings.startAttendance)
                 }
             }
         }

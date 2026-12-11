@@ -1,0 +1,15 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    # 宿主机已有 MySQL 8.4，但其账号只允许从 localhost 登录，
+    # 因此容器使用 host 网络，直接以 127.0.0.1 连接宿主机数据库。
+    network_mode: host
+    # 2G 内存服务器，限制后端占用，避免和已有服务抢内存
+    mem_limit: 512m
+    environment:
+      DB_URL: "jdbc:mysql://${DB_HOST:-127.0.0.1}:${DB_PORT:-3306}/${MYSQL_DATABASE}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8"
+      DB_USERNAME: ${MYSQL_USER}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      DDL_AUTO: update
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"

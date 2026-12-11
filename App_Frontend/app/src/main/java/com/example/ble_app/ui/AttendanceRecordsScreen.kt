@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.AttendanceRecord
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.attendanceStatus
+import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -23,6 +26,7 @@ fun AttendanceRecordsScreen(
     classroom: Classroom,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     var records by remember { mutableStateOf<List<AttendanceRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -34,7 +38,7 @@ fun AttendanceRecordsScreen(
             try {
                 records = Repository.getAttendanceRecords(sessionId)
             } catch (e: Exception) {
-                error = "Failed to load records"
+                error = strings.loadRecordsFailed
             } finally {
                 loading = false
             }
@@ -48,17 +52,17 @@ fun AttendanceRecordsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Attendance: ${classroom.name}") },
+                title = { Text(strings.attendanceTitle.fill(classroom.name)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
-            Text("Session ID: $sessionId", style = MaterialTheme.typography.titleMedium)
+            Text(strings.sessionIdLine.fill(sessionId), style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(16.dp))
 
             if (loading) {
@@ -68,7 +72,7 @@ fun AttendanceRecordsScreen(
             } else if (error != null) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
                 Button(onClick = { loadRecords() }) {
-                    Text("Retry")
+                    Text(strings.retry)
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -81,9 +85,12 @@ fun AttendanceRecordsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(record.email, style = MaterialTheme.typography.bodyLarge)
-                                    Text("Status: ${record.status}", color = if (record.status == "PRESENT") Color(0xFF2E7D32) else Color(0xFFC62828))
+                                    Text(
+                                        strings.statusLine.fill(strings.attendanceStatus(record.status)),
+                                        color = if (record.status == "PRESENT") Color(0xFF2E7D32) else Color(0xFFC62828)
+                                    )
                                 }
-                                
+
                                 Row {
                                     TextButton(onClick = {
                                         scope.launch {

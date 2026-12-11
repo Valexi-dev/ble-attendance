@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
+import com.example.ble_app.i18n.roleName
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -20,6 +23,7 @@ fun LoginScreen(
     onNavigateToRegister: () -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -29,10 +33,10 @@ fun LoginScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("$role Login") },
+                title = { Text(if (role == "TEACHER") strings.teacherLogin else strings.studentLogin) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -46,13 +50,13 @@ fun LoginScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Classroom Attendance", style = MaterialTheme.typography.headlineMedium)
+            Text(strings.appSubtitle, style = MaterialTheme.typography.headlineMedium)
             Spacer(modifier = Modifier.height(32.dp))
 
             TextField(
                 value = email,
                 onValueChange = { email = it },
-                label = { Text("Email") },
+                label = { Text(strings.email) },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !loading
             )
@@ -62,7 +66,7 @@ fun LoginScreen(
             TextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Password") },
+                label = { Text(strings.password) },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !loading
@@ -80,7 +84,7 @@ fun LoginScreen(
                 Button(
                     onClick = {
                         if (email.isBlank() || password.isBlank()) {
-                            error = "Email and Password cannot be empty"
+                            error = strings.emptyCredentials
                             return@Button
                         }
                         loading = true
@@ -89,14 +93,17 @@ fun LoginScreen(
                             try {
                                 val user = Repository.login(email, password)
                                 if (user.role != role) {
-                                    error = "This account is registered as a ${user.role}, not a $role."
+                                    error = strings.roleMismatch.fill(
+                                        strings.roleName(user.role),
+                                        strings.roleName(role)
+                                    )
                                     Repository.logout()
                                 } else {
                                     Repository.fetchClassrooms()
                                     onLoginSuccess()
                                 }
                             } catch (e: Exception) {
-                                error = e.message ?: "Login failed. Check server/credentials."
+                                error = e.message ?: strings.loginFailed
                             } finally {
                                 loading = false
                             }
@@ -104,13 +111,13 @@ fun LoginScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Login")
+                    Text(strings.login)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
                 TextButton(onClick = onNavigateToRegister) {
-                    Text("Don't have an account? Register / Create Account")
+                    Text(strings.noAccount)
                 }
             }
         }

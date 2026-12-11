@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import retrofit2.HttpException
 import org.json.JSONObject
 import java.io.IOException
+import com.example.ble_app.i18n.LanguageManager
+import com.example.ble_app.i18n.fill
 
 object Repository {
     private val _currentUser = MutableStateFlow<User?>(null)
@@ -21,9 +23,11 @@ object Repository {
     fun parseError(e: Throwable): String {
         // Print the full stack trace to Logcat for debug visibility
         Log.e("RepositoryNetworkError", "Actual network exception: ${e.javaClass.simpleName} - ${e.message}", e)
-        
+
+        val strings = LanguageManager.strings()
+
         return when (e) {
-            is IOException -> "Cannot connect to server. Make sure Spring Boot is running. Details: ${e.localizedMessage}"
+            is IOException -> strings.cannotConnect.fill(e.localizedMessage)
             is HttpException -> {
                 val code = e.code()
                 val errorBody = e.response()?.errorBody()?.string()
@@ -37,13 +41,13 @@ object Repository {
                 }
 
                 when (code) {
-                    404 -> serverMsg ?: "Account does not exist. Create an account first."
-                    400 -> serverMsg ?: "Invalid email or password."
-                    409 -> serverMsg ?: "An account with this email already exists."
-                    else -> serverMsg ?: "Server error (${code}). Please try again."
+                    404 -> serverMsg ?: strings.accountMissing
+                    400 -> serverMsg ?: strings.invalidCredentials
+                    409 -> serverMsg ?: strings.emailExists
+                    else -> serverMsg ?: strings.serverError.fill(code)
                 }
             }
-            else -> e.message ?: "An unexpected error occurred."
+            else -> e.message ?: strings.unexpectedError
         }
     }
 
@@ -85,7 +89,7 @@ object Repository {
     }
 
     suspend fun createClassroom(name: String): Classroom {
-        val user = _currentUser.value ?: throw Exception("Not logged in")
+        val user = _currentUser.value ?: throw Exception(LanguageManager.strings().notLoggedIn)
         try {
             val classroom = NetworkConfig.apiService.createClassroom(CreateClassRequest(user.userId, name))
             fetchClassrooms()
@@ -104,7 +108,7 @@ object Repository {
     }
 
     suspend fun joinClassroom(code: String) {
-        val user = _currentUser.value ?: throw Exception("Not logged in")
+        val user = _currentUser.value ?: throw Exception(LanguageManager.strings().notLoggedIn)
         try {
             NetworkConfig.apiService.joinClassroom(JoinClassRequest(user.userId, code))
             fetchClassrooms()
@@ -155,7 +159,7 @@ object Repository {
     }
 
     suspend fun markAttendance(sessionId: Int) {
-        val user = _currentUser.value ?: throw Exception("Not logged in")
+        val user = _currentUser.value ?: throw Exception(LanguageManager.strings().notLoggedIn)
         try {
             NetworkConfig.apiService.markAttendance(sessionId, user.userId, MarkAttendanceRequest())
         } catch (e: Throwable) {

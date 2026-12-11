@@ -12,19 +12,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
-import kotlinx.coroutines.launch
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudentDashboard(
     onClassroomClick: (Classroom) -> Unit,
     onJoinClassroom: () -> Unit,
+    onSettingsClick: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val user by Repository.currentUser.collectAsState()
     val classrooms by Repository.classrooms.collectAsState()
     var loading by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         loading = true
@@ -40,24 +42,30 @@ fun StudentDashboard(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Student Dashboard") },
+                title = { Text(strings.studentDashboard) },
                 actions = {
+                    TextButton(onClick = onSettingsClick) {
+                        Text(strings.settings)
+                    }
                     TextButton(onClick = onLogout) {
-                        Text("Logout")
+                        Text(strings.logout)
                     }
                 }
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = onJoinClassroom) {
-                Icon(Icons.Default.Add, contentDescription = "Join Classroom")
+                Icon(Icons.Default.Add, contentDescription = strings.joinClassroomTitle)
             }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
-            Text("Welcome, ${user?.email?.substringBefore("@") ?: "Student"}", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                strings.welcome.fill(user?.email?.substringBefore("@") ?: strings.defaultStudent),
+                style = MaterialTheme.typography.headlineSmall
+            )
             Spacer(modifier = Modifier.height(16.dp))
-            Text("My Classes", style = MaterialTheme.typography.titleMedium)
+            Text(strings.myClasses, style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(8.dp))
 
             if (loading) {
@@ -66,7 +74,7 @@ fun StudentDashboard(
                 }
             } else if (classrooms.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("You haven't joined any classrooms yet.")
+                    Text(strings.noJoinedClassrooms)
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -77,7 +85,7 @@ fun StudentDashboard(
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(classroom.name, style = MaterialTheme.typography.titleLarge)
-                                Text("Code: ${classroom.code}", style = MaterialTheme.typography.bodyMedium)
+                                Text(strings.code.fill(classroom.code), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }

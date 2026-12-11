@@ -19,10 +19,16 @@ import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.NetworkConfig
 import com.example.ble_app.data.Repository
 import com.example.ble_app.data.StudentAttendanceHistoryRecord
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.attendanceStatus
+import com.example.ble_app.i18n.fill
+import com.example.ble_app.i18n.sessionStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+
+private enum class StudentScanStatus { INITIAL, SCANNING, BEACON, SUCCESS, FAILED }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,6 +41,7 @@ fun ClassroomDetailsScreen(
     onSessionClick: (Int) -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val user by Repository.currentUser.collectAsState()
     val isTeacher = user?.role == "TEACHER"
 
@@ -50,9 +57,10 @@ fun ClassroomDetailsScreen(
     var sessions by remember { mutableStateOf<List<AttendanceSession>>(emptyList()) }
     var studentHistory by remember { mutableStateOf<List<StudentAttendanceHistoryRecord>>(emptyList()) }
     var loadingData by remember { mutableStateOf(false) }
-    var studentStatusMessage by remember { mutableStateOf("Click the button to scan for the classroom session.") }
+    var scanStatus by remember { mutableStateOf(StudentScanStatus.INITIAL) }
+    var scanErrorMessage by remember { mutableStateOf<String?>(null) }
     var attendanceMarkedSuccess by remember { mutableStateOf(false) }
-    
+
     val scope = rememberCoroutineScope()
 
     fun refreshData() {
@@ -74,7 +82,7 @@ fun ClassroomDetailsScreen(
 
     LaunchedEffect(Unit) {
         refreshData()
-        
+
         // Auto-start advertiser if teacher just configured a new session
         if (isTeacher && initialActiveSessionId != null) {
             val payload = "${NetworkConfig.BLE_PAYLOAD_PREFIX}$initialActiveSessionId"
@@ -87,18 +95,19 @@ fun ClassroomDetailsScreen(
         if (!isTeacher && detected && detectedSessionId != null) {
             val targetSessionId = detectedSessionId!!
             bleScanner.stopScanning()
-            studentStatusMessage = "Teacher beacon detected. Verifying attendance..."
-            
+            scanStatus = StudentScanStatus.BEACON
+
             // Dummy face-verification delay layer
             delay(1500)
-            
+
             try {
                 Repository.markAttendance(targetSessionId)
-                studentStatusMessage = "Attendance marked successfully."
+                scanStatus = StudentScanStatus.SUCCESS
                 attendanceMarkedSuccess = true
                 refreshData()
             } catch (e: Exception) {
-                studentStatusMessage = e.message ?: "Failed to mark attendance on the server."
+                scanErrorMessage = e.message
+                scanStatus = StudentScanStatus.FAILED
             }
         }
     }
@@ -128,6 +137,14 @@ fun ClassroomDetailsScreen(
         }
     }
 
+    val statusMessage = when (scanStatus) {
+        StudentScanStatus.INITIAL -> strings.statusInitial
+        StudentScanStatus.SCANNING -> strings.statusScanning
+        StudentScanStatus.BEACON -> strings.statusBeacon
+        StudentScanStatus.SUCCESS -> strings.statusSuccess
+        StudentScanStatus.FAILED -> scanErrorMessage ?: strings.statusFailed
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -138,7 +155,7 @@ fun ClassroomDetailsScreen(
                         bleScanner.stopScanning()
                         onBack()
                     }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -152,47 +169,52 @@ fun ClassroomDetailsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text("Classroom Code: ${classroom.code}", style = MaterialTheme.typography.headlineSmall)
+                Text(strings.classroomCode.fill(classroom.code), style = MaterialTheme.typography.headlineSmall)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Classroom ID: ${classroom.classId}", style = MaterialTheme.typography.bodyMedium)
+                Text(strings.classroomIdLine.fill(classroom.classId), style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(16.dp))
-                Divider()
+                HorizontalDivider()
             }
 
             if (isTeacher) {
                 item {
-                    Text("Attendance Control", style = MaterialTheme.typography.titleLarge)
+                    Text(strings.attendanceControl, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(8.dp))
-                    
+
                     if (isAdvertising) {
                         Button(
                             onClick = { bleAdvertiser.stopAdvertising() },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                         ) {
-                            Text("STOP ADVERTISING BEACON")
+                            Text(strings.stopAdvertising)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Session BLE Status: BROADCASTING ACTIVE", color = Color(0xFF2E7D32), style = MaterialTheme.typography.bodyMedium)
-                        Text("Payload: ${NetworkConfig.BLE_PAYLOAD_PREFIX}${initialActiveSessionId ?: sessions.firstOrNull()?.sessionId ?: ""}", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.bleActive, color = Color(0xFF2E7D32), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            strings.payload.fill(
+                                "${NetworkConfig.BLE_PAYLOAD_PREFIX}${initialActiveSessionId ?: sessions.firstOrNull()?.sessionId ?: ""}"
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     } else {
                         Button(
                             onClick = onStartSessionClick,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("START NEW ATTENDANCE SESSION")
+                            Text(strings.startNewSession)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Session BLE Status: INACTIVE", style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.bleInactive, style = MaterialTheme.typography.bodyMedium)
                     }
-                    
+
                     errorMsg?.let { Text(it, color = Color.Red) }
                 }
 
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Previous Attendance Sessions", style = MaterialTheme.typography.titleMedium)
-                    Text("Click on a session to view/edit student attendance records", style = MaterialTheme.typography.bodySmall)
+                    Text(strings.previousSessions, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.sessionHint, style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
@@ -204,7 +226,7 @@ fun ClassroomDetailsScreen(
                     }
                 } else if (sessions.isEmpty()) {
                     item {
-                        Text("No attendance sessions created yet for this class.", style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.noSessions, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
                     items(sessions) { session ->
@@ -214,9 +236,16 @@ fun ClassroomDetailsScreen(
                                 .clickable { onSessionClick(session.sessionId) }
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Text("Date: ${session.date}", style = MaterialTheme.typography.titleMedium)
-                                Text("Time: ${session.startTime} - ${session.endTime}", style = MaterialTheme.typography.bodyMedium)
-                                Text("Session ID: ${session.sessionId} | Status: ${session.status ?: "INACTIVE"}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                Text(strings.dateLine.fill(session.date), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    strings.timeLine.fill(session.startTime, session.endTime),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    strings.sessionMeta.fill(session.sessionId, strings.sessionStatus(session.status)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.Gray
+                                )
                             }
                         }
                     }
@@ -224,7 +253,7 @@ fun ClassroomDetailsScreen(
             } else {
                 // Student View
                 item {
-                    Text("Attendance Check", style = MaterialTheme.typography.titleLarge)
+                    Text(strings.attendanceCheck, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (isScanning) {
@@ -233,19 +262,20 @@ fun ClassroomDetailsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                         ) {
-                            Text("STOP SCANNING")
+                            Text(strings.stopScanning)
                         }
                     } else {
                         Button(
-                            onClick = { 
+                            onClick = {
                                 attendanceMarkedSuccess = false
-                                studentStatusMessage = "Searching for teacher's device..."
-                                bleScanner.startScanning(NetworkConfig.ATTENDANCE_SERVICE_UUID) 
+                                scanErrorMessage = null
+                                scanStatus = StudentScanStatus.SCANNING
+                                bleScanner.startScanning(NetworkConfig.ATTENDANCE_SERVICE_UUID)
                             },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !attendanceMarkedSuccess
                         ) {
-                            Text("SCAN FOR ATTENDANCE")
+                            Text(strings.scanForAttendance)
                         }
                     }
 
@@ -259,22 +289,30 @@ fun ClassroomDetailsScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             if (attendanceMarkedSuccess) {
-                                Text("✓ ATTENDANCE RECORDED", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF2E7D32))
-                                Text(studentStatusMessage)
+                                Text(
+                                    strings.recordedHeader,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color(0xFF2E7D32)
+                                )
+                                Text(statusMessage)
                             } else {
-                                Text("✕ STATUS", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFC62828))
-                                Text(studentStatusMessage)
+                                Text(
+                                    strings.statusHeader,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color(0xFFC62828)
+                                )
+                                Text(statusMessage)
                             }
                         }
                     }
-                    
+
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Debug Info: $debugInfo", style = MaterialTheme.typography.bodySmall)
+                    Text(strings.debugInfo.fill(debugInfo), style = MaterialTheme.typography.bodySmall)
                 }
 
                 item {
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text("My Attendance History", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.myHistory, style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
@@ -286,7 +324,7 @@ fun ClassroomDetailsScreen(
                     }
                 } else if (studentHistory.isEmpty()) {
                     item {
-                        Text("No attendance history found for you in this class.", style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.noHistory, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
                     items(studentHistory) { record ->
@@ -308,7 +346,7 @@ fun ClassroomDetailsScreen(
                                     Text("${record.startTime} - ${record.endTime}", style = MaterialTheme.typography.bodyMedium)
                                 }
                                 Text(
-                                    text = record.status,
+                                    text = strings.attendanceStatus(record.status),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = if (record.status == "PRESENT") Color(0xFF2E7D32) else Color(0xFFC62828)
                                 )

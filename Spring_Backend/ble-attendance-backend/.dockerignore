@@ -1,0 +1,9 @@
+target/
+.mvn/
+mvnw
+mvnw.cmd
+.env
+.idea/
+*.iml
+Dockerfile
+docker-compose.yml

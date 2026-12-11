@@ -86,7 +86,7 @@ data class MarkAttendanceRequest(
 
 object NetworkConfig {
     // Centralized Base URL
-    const val API_BASE_URL = "http://10.20.62.208:8080/"
+    const val API_BASE_URL = "http://180.76.250.209:8080/"
     
     // BLE Constants
     const val ATTENDANCE_SERVICE_UUID = "12345678-1234-1234-1234-123456789001"

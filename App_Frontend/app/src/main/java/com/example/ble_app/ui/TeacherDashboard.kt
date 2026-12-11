@@ -12,14 +12,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeacherDashboard(
     onClassroomClick: (Classroom) -> Unit,
     onCreateClassroom: () -> Unit,
+    onSettingsClick: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val strings = LocalStrings.current
     val user by Repository.currentUser.collectAsState()
     val classrooms by Repository.classrooms.collectAsState()
     var loading by remember { mutableStateOf(false) }
@@ -38,33 +42,39 @@ fun TeacherDashboard(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Teacher Dashboard") },
+                title = { Text(strings.teacherDashboard) },
                 actions = {
+                    TextButton(onClick = onSettingsClick) {
+                        Text(strings.settings)
+                    }
                     TextButton(onClick = onLogout) {
-                        Text("Logout")
+                        Text(strings.logout)
                     }
                 }
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = onCreateClassroom) {
-                Icon(Icons.Default.Add, contentDescription = "Create Classroom")
+                Icon(Icons.Default.Add, contentDescription = strings.createClassroomTitle)
             }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
-            Text("Welcome, ${user?.email?.substringBefore("@") ?: "Teacher"}", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                strings.welcome.fill(user?.email?.substringBefore("@") ?: strings.defaultTeacher),
+                style = MaterialTheme.typography.headlineSmall
+            )
             Spacer(modifier = Modifier.height(16.dp))
-            Text("My Classes", style = MaterialTheme.typography.titleMedium)
+            Text(strings.myClasses, style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(8.dp))
-            
+
             if (loading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else if (classrooms.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No classrooms created yet.")
+                    Text(strings.noClassrooms)
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -75,7 +85,7 @@ fun TeacherDashboard(
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(classroom.name, style = MaterialTheme.typography.titleLarge)
-                                Text("Code: ${classroom.code}", style = MaterialTheme.typography.bodyMedium)
+                                Text(strings.code.fill(classroom.code), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }

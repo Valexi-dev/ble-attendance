@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -19,6 +21,7 @@ fun CreateClassroomScreen(
     onClassroomCreated: () -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -28,11 +31,11 @@ fun CreateClassroomScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Create Classroom") },
+                title = { Text(strings.createClassroomTitle) },
                 navigationIcon = {
                     if (createdClassroom == null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                         }
                     }
                 }
@@ -53,14 +56,14 @@ fun CreateClassroomScreen(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Classroom Created Successfully!", style = MaterialTheme.typography.titleLarge, color = Color(0xFF2E7D32))
+                        Text(strings.createdSuccess, style = MaterialTheme.typography.titleLarge, color = Color(0xFF2E7D32))
                         Spacer(modifier = Modifier.height(16.dp))
-                        Text("Name: ${createdClassroom?.name}", style = MaterialTheme.typography.bodyLarge)
+                        Text(strings.nameLine.fill(createdClassroom?.name), style = MaterialTheme.typography.bodyLarge)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Classroom Code:", style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.classroomCodeLabel, style = MaterialTheme.typography.bodyMedium)
                         Text("${createdClassroom?.code}", style = MaterialTheme.typography.headlineLarge, color = Color(0xFF1B5E20))
                         Spacer(modifier = Modifier.height(16.dp))
-                        Text("Share this code with your students so they can join.", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.shareCode, style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -69,20 +72,20 @@ fun CreateClassroomScreen(
                     onClick = onClassroomCreated,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Go to Dashboard")
+                    Text(strings.goDashboard)
                 }
             } else {
-                Text("Enter the name of the new classroom. The system will automatically generate a unique entry code for students.", style = MaterialTheme.typography.bodyMedium)
+                Text(strings.createIntro, style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(16.dp))
 
                 TextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Classroom Name") },
+                    label = { Text(strings.classroomName) },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !loading
                 )
-                
+
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 }
@@ -102,7 +105,7 @@ fun CreateClassroomScreen(
                                         val classroom = Repository.createClassroom(name)
                                         createdClassroom = classroom
                                     } catch (e: Exception) {
-                                        error = e.message ?: "Failed to create classroom."
+                                        error = e.message ?: strings.createFailed
                                     } finally {
                                         loading = false
                                     }
@@ -112,7 +115,7 @@ fun CreateClassroomScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = name.isNotBlank()
                     ) {
-                        Text("Generate Classroom & Code")
+                        Text(strings.generateClassroom)
                     }
                 }
             }

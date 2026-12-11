@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
+import com.example.ble_app.i18n.roleName
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -19,6 +22,7 @@ fun RegisterScreen(
     onRegisterSuccess: () -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -28,10 +32,10 @@ fun RegisterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Register as $role") },
+                title = { Text(strings.registerAs.fill(strings.roleName(role))) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -45,13 +49,13 @@ fun RegisterScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Create New Account", style = MaterialTheme.typography.headlineMedium)
+            Text(strings.createNewAccount, style = MaterialTheme.typography.headlineMedium)
             Spacer(modifier = Modifier.height(32.dp))
 
             TextField(
                 value = email,
                 onValueChange = { email = it },
-                label = { Text("Email") },
+                label = { Text(strings.email) },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !loading
             )
@@ -61,7 +65,7 @@ fun RegisterScreen(
             TextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Password") },
+                label = { Text(strings.password) },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !loading
@@ -79,7 +83,7 @@ fun RegisterScreen(
                 Button(
                     onClick = {
                         if (email.isBlank() || password.isBlank()) {
-                            error = "Email and Password cannot be empty"
+                            error = strings.emptyCredentials
                             return@Button
                         }
                         loading = true
@@ -89,7 +93,7 @@ fun RegisterScreen(
                                 Repository.register(email, password, role)
                                 onRegisterSuccess()
                             } catch (e: Exception) {
-                                error = e.message ?: "Registration failed. Account might already exist."
+                                error = e.message ?: strings.registerFailed
                             } finally {
                                 loading = false
                             }
@@ -97,7 +101,7 @@ fun RegisterScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Register Account")
+                    Text(strings.registerAccount)
                 }
             }
         }

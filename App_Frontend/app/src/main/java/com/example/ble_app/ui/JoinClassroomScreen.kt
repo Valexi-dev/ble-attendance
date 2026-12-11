@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
+import com.example.ble_app.i18n.LocalStrings
+import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -19,6 +21,7 @@ fun JoinClassroomScreen(
     onJoined: () -> Unit,
     onBack: () -> Unit
 ) {
+    val strings = LocalStrings.current
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -28,10 +31,10 @@ fun JoinClassroomScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Join Classroom") },
+                title = { Text(strings.joinClassroomTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
             )
@@ -45,23 +48,23 @@ fun JoinClassroomScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (verifiedClassroom == null) {
-                Text("Enter the 6-digit classroom code provided by your teacher.", style = MaterialTheme.typography.bodyMedium)
-                
+                Text(strings.joinIntro, style = MaterialTheme.typography.bodyMedium)
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 TextField(
                     value = code,
                     onValueChange = { if (it.length <= 6) code = it.uppercase() },
-                    label = { Text("Classroom Code") },
+                    label = { Text(strings.classroomCodeLabel) },
                     modifier = Modifier.fillMaxWidth(),
                     isError = error != null,
                     enabled = !loading
                 )
-                
+
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
                 }
-                
+
                 Spacer(modifier = Modifier.height(24.dp))
 
                 if (loading) {
@@ -76,7 +79,7 @@ fun JoinClassroomScreen(
                                     val classroom = Repository.getClassroomByCode(code)
                                     verifiedClassroom = classroom
                                 } catch (e: Exception) {
-                                    error = e.message ?: "Invalid classroom code or connection error."
+                                    error = e.message ?: strings.invalidCode
                                 } finally {
                                     loading = false
                                 }
@@ -85,7 +88,7 @@ fun JoinClassroomScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = code.length == 6
                     ) {
-                        Text("Verify Code")
+                        Text(strings.verifyCode)
                     }
                 }
             } else {
@@ -95,11 +98,11 @@ fun JoinClassroomScreen(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Classroom Found!", style = MaterialTheme.typography.titleLarge, color = Color(0xFF1E88E5))
+                        Text(strings.classroomFound, style = MaterialTheme.typography.titleLarge, color = Color(0xFF1E88E5))
                         Spacer(modifier = Modifier.height(16.dp))
-                        Text("Name: ${verifiedClassroom?.name}", style = MaterialTheme.typography.headlineSmall)
+                        Text(strings.nameLine.fill(verifiedClassroom?.name), style = MaterialTheme.typography.headlineSmall)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Code: ${verifiedClassroom?.code}", style = MaterialTheme.typography.bodyLarge)
+                        Text(strings.code.fill(verifiedClassroom?.code), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
 
@@ -117,7 +120,7 @@ fun JoinClassroomScreen(
                                     Repository.joinClassroom(code)
                                     onJoined()
                                 } catch (e: Exception) {
-                                    error = e.message ?: "Failed to join classroom."
+                                    error = e.message ?: strings.joinFailed
                                 } finally {
                                     loading = false
                                 }
@@ -125,13 +128,13 @@ fun JoinClassroomScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Confirm & Join Classroom")
+                        Text(strings.confirmJoin)
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
                     TextButton(onClick = { verifiedClassroom = null }) {
-                        Text("Cancel")
+                        Text(strings.cancel)
                     }
                 }
 
