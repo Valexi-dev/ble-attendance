@@ -6,7 +6,6 @@
 
 - `App_Frontend/` —— Android 客户端，使用 Kotlin + Jetpack Compose + Gradle 构建。
 - `Spring_Backend/ble-attendance-backend/` —— Spring Boot REST 接口，数据存储使用 MySQL。
-- `Spring_Backend/DemoFIlter/` —— 仓库中保留的另一个独立 Maven 工程。
 
 ## 环境要求
 
