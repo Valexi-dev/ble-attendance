@@ -19,31 +19,31 @@ import com.example.ble_attendance_backend.repository.AttendanceSessionRepository
 import com.example.ble_attendance_backend.repository.ClassroomMembershipRepository;
 import com.example.ble_attendance_backend.repository.ClassroomRepository;
 import com.example.ble_attendance_backend.repository.UserRepository;
-import java.util.List;
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AttendanceService {
     private static final String DUMMY_VERIFICATION = "DUMMY_FACE_VERIFIED";
-    private static final ZoneId APPLICATION_ZONE = ZoneId.of("Asia/Kolkata");
     private final AttendanceSessionRepository sessionRepository;
     private final AttendanceRecordRepository recordRepository;
     private final ClassroomRepository classroomRepository;
     private final ClassroomMembershipRepository membershipRepository;
     private final UserRepository userRepository;
+    private final Clock clock;
 
     public AttendanceService(AttendanceSessionRepository sessionRepository, AttendanceRecordRepository recordRepository,
                              ClassroomRepository classroomRepository, ClassroomMembershipRepository membershipRepository,
-                             UserRepository userRepository) {
+                             UserRepository userRepository, Clock clock) {
         this.sessionRepository = sessionRepository;
         this.recordRepository = recordRepository;
         this.classroomRepository = classroomRepository;
         this.membershipRepository = membershipRepository;
         this.userRepository = userRepository;
+        this.clock = clock;
     }
 
     @Transactional
@@ -132,10 +132,11 @@ public class AttendanceService {
     }
 
     private boolean isSessionCurrentlyActive(AttendanceSession session) {
-        ZonedDateTime now = ZonedDateTime.now(APPLICATION_ZONE);
+        // 教师端提交的日期和时刻都不带时区，必须固定按应用时区（默认 Asia/Shanghai）解释，
+        // 不能依赖服务器/JVM 的默认时区，否则会出现 2.5 小时或跨日期的误判。
+        LocalDateTime current = LocalDateTime.now(clock);
         LocalDateTime sessionStart = LocalDateTime.of(session.getDate(), session.getStartTime());
         LocalDateTime sessionEnd = LocalDateTime.of(session.getDate(), session.getEndTime());
-        LocalDateTime current = now.toLocalDateTime();
         return !current.isBefore(sessionStart) && current.isBefore(sessionEnd);
     }
 }
