@@ -11,7 +11,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
@@ -56,4 +55,9 @@ public class AttendanceSession {
     public LocalTime getStartTime() { return startTime; }
     public LocalTime getEndTime() { return endTime; }
     public SessionStatus getStatus() { return status; }
+
+    /** 教师结束签到；重复调用保持 INACTIVE。 */
+    public void stop() {
+        this.status = SessionStatus.INACTIVE;
+    }
 }

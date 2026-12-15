@@ -13,6 +13,7 @@ import com.example.ble_attendance_backend.entity.AttendanceSession;
 import com.example.ble_attendance_backend.entity.AttendanceStatus;
 import com.example.ble_attendance_backend.entity.Classroom;
 import com.example.ble_attendance_backend.entity.Role;
+import com.example.ble_attendance_backend.entity.SessionStatus;
 import com.example.ble_attendance_backend.entity.User;
 import com.example.ble_attendance_backend.exception.BadRequestException;
 import com.example.ble_attendance_backend.exception.ResourceNotFoundException;
@@ -58,6 +59,9 @@ class AttendanceServiceTimeWindowTest {
 
     /** 每次 serviceAt 构造的真实出勤记录，用于断言被 markPresent 实际改写后的状态。 */
     private AttendanceRecord record;
+
+    /** serviceAt 构造的场次，个别用例会在调用前改写其状态。 */
+    private AttendanceSession session;
 
     private TimeZone originalDefaultTimeZone;
 
@@ -176,6 +180,17 @@ class AttendanceServiceTimeWindowTest {
     }
 
     @Test
+    void rejectsStoppedSessionWhileInsideWindow() {
+        AttendanceService service = serviceAt("2026-12-13T14:27:00Z", SESSION_DATE,
+                LocalTime.of(22, 0), LocalTime.of(23, 0));
+        // 场次仍处于时间窗内，但教师已结束签到
+        when(session.getStatus()).thenReturn(SessionStatus.INACTIVE);
+
+        assertNotActive(service);
+        assertEquals(AttendanceStatus.ABSENT, record.getStatus());
+    }
+
+    @Test
     void rejectsUnsupportedVerificationWhileActive() {
         AttendanceService service = serviceAt("2026-12-13T14:27:00Z", SESSION_DATE,
                 LocalTime.of(22, 0), LocalTime.of(23, 0));
@@ -223,7 +238,8 @@ class AttendanceServiceTimeWindowTest {
      * 用固定时刻（UTC 秒级）构造真实 AttendanceService，Clock 固定在 Asia/Shanghai。
      */
     private AttendanceService serviceAt(String utcInstant, LocalDate date, LocalTime start, LocalTime end) {
-        AttendanceSession session = mock(AttendanceSession.class);
+        session = mock(AttendanceSession.class);
+        when(session.getStatus()).thenReturn(SessionStatus.ACTIVE);
         when(session.getClassroom()).thenReturn(classroom);
         when(session.getDate()).thenReturn(date);
         when(session.getStartTime()).thenReturn(start);

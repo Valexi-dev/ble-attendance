@@ -118,8 +118,11 @@ object Repository {
     }
 
     suspend fun createAttendanceSession(classId: Int, date: String, startTime: String, endTime: String): AttendanceSession {
+        val user = _currentUser.value ?: throw Exception(LanguageManager.strings().notLoggedIn)
         try {
-            return NetworkConfig.apiService.createAttendanceSession(CreateSessionRequest(classId, date, startTime, endTime))
+            return NetworkConfig.apiService.createAttendanceSession(
+                CreateSessionRequest(classId, date, startTime, endTime, user.userId)
+            )
         } catch (e: Throwable) {
             throw Exception(parseError(e))
         }
@@ -158,10 +161,23 @@ object Repository {
         }
     }
 
-    suspend fun markAttendance(sessionId: Int) {
+    suspend fun checkIn(classId: Int): CheckInResult {
+        val user = _currentUser.value ?: return CheckInResult.Failure(LanguageManager.strings().notLoggedIn)
+        return try {
+            CheckInResult.Success(NetworkConfig.apiService.checkIn(classId, CheckInRequest(user.userId)))
+        } catch (e: HttpException) {
+            // 409 表示本班当前没有进行中的签到，交给界面用本地化文案展示
+            if (e.code() == 409) CheckInResult.NoActiveSession
+            else CheckInResult.Failure(LanguageManager.strings().checkInFailed)
+        } catch (e: Throwable) {
+            CheckInResult.Failure(parseError(e))
+        }
+    }
+
+    suspend fun stopAttendanceSession(sessionId: Int): AttendanceSession {
         val user = _currentUser.value ?: throw Exception(LanguageManager.strings().notLoggedIn)
         try {
-            NetworkConfig.apiService.markAttendance(sessionId, user.userId, MarkAttendanceRequest())
+            return NetworkConfig.apiService.stopAttendanceSession(sessionId, StopSessionRequest(user.userId))
         } catch (e: Throwable) {
             throw Exception(parseError(e))
         }
