@@ -23,7 +23,7 @@ interface ApiService {
     suspend fun getStudentClasses(@Path("studentId") studentId: Int): List<Classroom>
 
     @POST("api/classrooms/join")
-    suspend fun joinClassroom(@Body request: JoinClassRequest): Void
+    suspend fun joinClassroom(@Body request: JoinClassRequest): Classroom
 
     @GET("api/classrooms/{classroomId}")
     suspend fun getClassroomById(@Path("classroomId") classroomId: Int): Classroom
@@ -46,7 +46,7 @@ interface ApiService {
         @Path("sessionId") sessionId: Int,
         @Path("studentId") studentId: Int,
         @Body request: UpdateAttendanceRequest
-    ): Void
+    ): AttendanceRecord
 
     @GET("api/classes/{classId}/attendance/student/{studentId}")
     suspend fun getStudentAttendanceHistory(
@@ -54,12 +54,19 @@ interface ApiService {
         @Path("studentId") studentId: Int
     ): List<StudentAttendanceHistoryRecord>
 
-    @POST("api/attendance/sessions/{sessionId}/students/{studentId}/mark")
-    suspend fun markAttendance(
+    /** 学生签到：服务端按班级挑选已发起且进行中的场次，客户端不提交 sessionId 或时间。 */
+    @POST("api/classes/{classId}/attendance/check-in")
+    suspend fun checkIn(
+        @Path("classId") classId: Int,
+        @Body request: CheckInRequest
+    ): CheckInResponse
+
+    /** 教师结束签到：仅本班任课教师可操作。 */
+    @POST("api/attendance/sessions/{sessionId}/stop")
+    suspend fun stopAttendanceSession(
         @Path("sessionId") sessionId: Int,
-        @Path("studentId") studentId: Int,
-        @Body request: MarkAttendanceRequest
-    ): Void
+        @Body request: StopSessionRequest
+    ): AttendanceSession
 }
 
 data class RegisterRequest(
@@ -77,20 +84,13 @@ data class CreateSessionRequest(
     val classId: Int,
     val date: String,
     val startTime: String,
-    val endTime: String
-)
-
-data class MarkAttendanceRequest(
-    val verification: String = "DUMMY_FACE_VERIFIED"
+    val endTime: String,
+    val teacherId: Int
 )
 
 object NetworkConfig {
     // Centralized Base URL
     const val API_BASE_URL = "http://180.76.250.209:8080/"
-    
-    // BLE Constants
-    const val ATTENDANCE_SERVICE_UUID = "12345678-1234-1234-1234-123456789001"
-    const val BLE_PAYLOAD_PREFIX = "BLE_ATTENDANCE:"
 
     val apiService: ApiService by lazy {
         Retrofit.Builder()

@@ -1,27 +1,15 @@
 package com.example.ble_app
 
-import android.Manifest
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.core.app.ActivityCompat
-import com.example.ble_app.bluetooth.BleAdvertiser
-import com.example.ble_app.bluetooth.BleScanner
 import com.example.ble_app.data.Classroom
 import com.example.ble_app.data.Repository
 import com.example.ble_app.i18n.LanguageManager
@@ -41,43 +29,16 @@ sealed class Screen {
     object CreateClassroom : Screen()
     object JoinClassroom : Screen()
     object Settings : Screen()
-    data class ClassroomDetails(val classroom: Classroom, val initialActiveSessionId: Int? = null) : Screen()
+    data class ClassroomDetails(val classroom: Classroom) : Screen()
     data class AttendanceSessionConfig(val classroom: Classroom) : Screen()
     data class AttendanceRecords(val sessionId: Int, val classroom: Classroom) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var bleAdvertiser: BleAdvertiser
-    private lateinit var bleScanner: BleScanner
-
-    private val bluetoothManager by lazy {
-        getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-    }
-    
-    private val bluetoothAdapter by lazy {
-        bluetoothManager.adapter
-    }
-
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val allGranted = permissions.entries.all { it.value }
-        if (!allGranted) {
-            Toast.makeText(this, LanguageManager.strings().permissionsDenied, Toast.LENGTH_LONG).show()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        
-        bleAdvertiser = BleAdvertiser(this)
-        bleScanner = BleScanner(this)
-
-        checkPermissions()
-        checkBluetoothEnabled()
-
         LanguageManager.init(applicationContext)
 
         setContent {
@@ -151,9 +112,6 @@ class MainActivity : ComponentActivity() {
                                 )
                                 is Screen.ClassroomDetails -> ClassroomDetailsScreen(
                                     classroom = screen.classroom,
-                                    initialActiveSessionId = screen.initialActiveSessionId,
-                                    bleAdvertiser = bleAdvertiser,
-                                    bleScanner = bleScanner,
                                     onStartSessionClick = { currentScreen = Screen.AttendanceSessionConfig(screen.classroom) },
                                     onSessionClick = { sessionId -> currentScreen = Screen.AttendanceRecords(sessionId, screen.classroom) },
                                     onBack = {
@@ -166,8 +124,8 @@ class MainActivity : ComponentActivity() {
                                 )
                                 is Screen.AttendanceSessionConfig -> AttendanceSessionConfigScreen(
                                     classroom = screen.classroom,
-                                    onSessionCreated = { session ->
-                                        currentScreen = Screen.ClassroomDetails(screen.classroom, session.sessionId)
+                                    onSessionCreated = {
+                                        currentScreen = Screen.ClassroomDetails(screen.classroom)
                                     },
                                     onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
                                 )
@@ -183,50 +141,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    private fun checkPermissions() {
-        val permissions = mutableListOf<String>()
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            permissions.add(Manifest.permission.BLUETOOTH_SCAN)
-            permissions.add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            permissions.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-
-        val missingPermissions = permissions.filter {
-            ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-
-        if (missingPermissions.isNotEmpty()) {
-            requestPermissionLauncher.launch(missingPermissions.toTypedArray())
-        }
-    }
-
-    private fun checkBluetoothEnabled() {
-        val adapter = bluetoothAdapter
-        if (adapter == null) {
-            Toast.makeText(this, LanguageManager.strings().bluetoothUnsupported, Toast.LENGTH_LONG).show()
-            return
-        }
-
-        if (!adapter.isEnabled) {
-            val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    if (ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
-                        startActivity(enableBtIntent)
-                    }
-                } else {
-                    startActivity(enableBtIntent)
-                }
-            } catch (e: Exception) {
-                Toast.makeText(this, LanguageManager.strings().bluetoothEnableFailed, Toast.LENGTH_SHORT).show()
             }
         }
     }

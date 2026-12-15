@@ -65,6 +65,8 @@ class AppStrings(
     val back: String,
     val cancel: String,
     val retry: String,
+    val refresh: String,
+    val loading: String,
     val logout: String,
 
     // 登录 / 注册
@@ -99,11 +101,11 @@ class AppStrings(
     val classroomIdLine: String,
     val memberCount: String,
     val attendanceControl: String,
-    val stopAdvertising: String,
     val startNewSession: String,
-    val bleActive: String,
-    val bleInactive: String,
-    val payload: String,
+    val stopSession: String,
+    val sessionLive: String,
+    val noActiveSession: String,
+    val stopSessionFailed: String,
     val previousSessions: String,
     val sessionHint: String,
     val noSessions: String,
@@ -111,18 +113,16 @@ class AppStrings(
     val timeLine: String,
     val sessionMeta: String,
     val attendanceCheck: String,
-    val stopScanning: String,
-    val scanForAttendance: String,
+    val checkInNow: String,
+    val checkInSending: String,
+    val checkInFailed: String,
+    val checkInNoSession: String,
+    val checkInHint: String,
     val recordedHeader: String,
     val statusHeader: String,
     val myHistory: String,
     val noHistory: String,
-    val statusInitial: String,
-    val statusScanning: String,
-    val statusBeacon: String,
     val statusSuccess: String,
-    val statusFailed: String,
-    val debugInfo: String,
 
     // 创建 / 加入班级
     val createClassroomTitle: String,
@@ -164,7 +164,9 @@ class AppStrings(
     val roleStudent: String,
     val statusPresent: String,
     val statusAbsent: String,
+    val statusScheduled: String,
     val statusActive: String,
+    val statusEnded: String,
     val statusInactive: String,
 
     // 网络 / 系统提示
@@ -174,14 +176,11 @@ class AppStrings(
     val emailExists: String,
     val serverError: String,
     val cannotConnect: String,
-    val unexpectedError: String,
-    val permissionsDenied: String,
-    val bluetoothUnsupported: String,
-    val bluetoothEnableFailed: String
+    val unexpectedError: String
 )
 
 private val ChineseStrings = AppStrings(
-    appTitle = "BLE 蓝牙考勤系统",
+    appTitle = "课堂考勤系统",
     teacherMode = "教师模式",
     studentMode = "学生模式",
     settings = "设置",
@@ -190,6 +189,8 @@ private val ChineseStrings = AppStrings(
     back = "返回",
     cancel = "取消",
     retry = "重试",
+    refresh = "刷新",
+    loading = "加载中…",
     logout = "退出登录",
 
     teacherLogin = "教师登录",
@@ -221,11 +222,11 @@ private val ChineseStrings = AppStrings(
     classroomIdLine = "班级 ID：{0}",
     memberCount = "成员数：{0}",
     attendanceControl = "考勤控制",
-    stopAdvertising = "停止广播信标",
-    startNewSession = "开始新的考勤",
-    bleActive = "蓝牙状态：正在广播",
-    bleInactive = "蓝牙状态：未开启",
-    payload = "广播内容：{0}",
+    startNewSession = "发起签到",
+    stopSession = "结束签到",
+    sessionLive = "签到进行中：{0} - {1}",
+    noActiveSession = "当前没有进行中的签到，学生暂时无法签到。",
+    stopSessionFailed = "结束签到失败，请重试。",
     previousSessions = "历史考勤",
     sessionHint = "点击某次考勤可查看或修改学生出勤",
     noSessions = "该班级还没有考勤记录。",
@@ -233,18 +234,16 @@ private val ChineseStrings = AppStrings(
     timeLine = "时间：{0} - {1}",
     sessionMeta = "考勤 ID：{0} | 状态：{1}",
     attendanceCheck = "考勤签到",
-    stopScanning = "停止扫描",
-    scanForAttendance = "扫描签到",
+    checkInNow = "立即签到",
+    checkInSending = "正在提交签到…",
+    checkInFailed = "签到失败，请重试。",
+    checkInNoSession = "本班当前没有进行中的签到，请等老师发起后再试。",
+    checkInHint = "老师发起签到后，点击“立即签到”即可完成考勤。",
     recordedHeader = "✓ 已记录考勤",
-    statusHeader = "✕ 状态",
+    statusHeader = "签到状态",
     myHistory = "我的考勤历史",
     noHistory = "该班级暂无你的考勤记录。",
-    statusInitial = "点击按钮扫描本次班级考勤。",
-    statusScanning = "正在搜索老师的设备…",
-    statusBeacon = "已检测到老师设备，正在核验…",
     statusSuccess = "签到成功。",
-    statusFailed = "服务器记录考勤失败。",
-    debugInfo = "调试信息：{0}",
 
     createClassroomTitle = "创建班级",
     createdSuccess = "班级创建成功！",
@@ -264,14 +263,14 @@ private val ChineseStrings = AppStrings(
     confirmJoin = "确认加入班级",
     joinFailed = "加入班级失败。",
 
-    startSessionTitle = "开始考勤：{0}",
-    configSession = "配置考勤",
+    startSessionTitle = "发起签到：{0}",
+    configSession = "配置签到时间",
     dateLabel = "日期",
     startTimeLabel = "开始时间",
     endTimeLabel = "结束时间",
     timeValidation = "校验失败：开始时间必须早于结束时间。",
-    startAttendance = "开始考勤",
-    createSessionFailed = "创建考勤失败",
+    startAttendance = "发起签到",
+    createSessionFailed = "发起签到失败",
 
     attendanceTitle = "考勤记录：{0}",
     sessionIdLine = "考勤 ID：{0}",
@@ -282,7 +281,9 @@ private val ChineseStrings = AppStrings(
     roleStudent = "学生",
     statusPresent = "出勤",
     statusAbsent = "缺勤",
+    statusScheduled = "未开始",
     statusActive = "进行中",
+    statusEnded = "已结束",
     statusInactive = "未开启",
 
     notLoggedIn = "未登录",
@@ -291,14 +292,11 @@ private val ChineseStrings = AppStrings(
     emailExists = "该邮箱已被注册。",
     serverError = "服务器错误（{0}），请重试。",
     cannotConnect = "无法连接服务器，请确认后端已启动。详情：{0}",
-    unexpectedError = "发生未知错误。",
-    permissionsDenied = "权限被拒绝，蓝牙功能可能无法使用。",
-    bluetoothUnsupported = "此设备不支持蓝牙",
-    bluetoothEnableFailed = "无法请求开启蓝牙"
+    unexpectedError = "发生未知错误。"
 )
 
 private val EnglishStrings = AppStrings(
-    appTitle = "BLE Attendance System",
+    appTitle = "Classroom Attendance",
     teacherMode = "Teacher Mode",
     studentMode = "Student Mode",
     settings = "Settings",
@@ -307,6 +305,8 @@ private val EnglishStrings = AppStrings(
     back = "Back",
     cancel = "Cancel",
     retry = "Retry",
+    refresh = "Refresh",
+    loading = "Loading...",
     logout = "Logout",
 
     teacherLogin = "Teacher Login",
@@ -338,11 +338,11 @@ private val EnglishStrings = AppStrings(
     classroomIdLine = "Classroom ID: {0}",
     memberCount = "Members: {0}",
     attendanceControl = "Attendance Control",
-    stopAdvertising = "STOP ADVERTISING BEACON",
-    startNewSession = "START NEW ATTENDANCE SESSION",
-    bleActive = "Session BLE Status: BROADCASTING ACTIVE",
-    bleInactive = "Session BLE Status: INACTIVE",
-    payload = "Payload: {0}",
+    startNewSession = "START ATTENDANCE",
+    stopSession = "END ATTENDANCE",
+    sessionLive = "Attendance open: {0} - {1}",
+    noActiveSession = "No attendance session is open, so students cannot check in yet.",
+    stopSessionFailed = "Failed to end the attendance session. Please retry.",
     previousSessions = "Previous Attendance Sessions",
     sessionHint = "Click on a session to view/edit student attendance records",
     noSessions = "No attendance sessions created yet for this class.",
@@ -350,18 +350,16 @@ private val EnglishStrings = AppStrings(
     timeLine = "Time: {0} - {1}",
     sessionMeta = "Session ID: {0} | Status: {1}",
     attendanceCheck = "Attendance Check",
-    stopScanning = "STOP SCANNING",
-    scanForAttendance = "SCAN FOR ATTENDANCE",
+    checkInNow = "CHECK IN NOW",
+    checkInSending = "Submitting check-in...",
+    checkInFailed = "Check-in failed. Please retry.",
+    checkInNoSession = "No attendance session is currently open in this class. Please wait for your teacher to start one.",
+    checkInHint = "After the teacher starts attendance, tap CHECK IN NOW.",
     recordedHeader = "✓ ATTENDANCE RECORDED",
-    statusHeader = "✕ STATUS",
+    statusHeader = "Check-in status",
     myHistory = "My Attendance History",
     noHistory = "No attendance history found for you in this class.",
-    statusInitial = "Click the button to scan for the classroom session.",
-    statusScanning = "Searching for teacher's device...",
-    statusBeacon = "Teacher beacon detected. Verifying attendance...",
     statusSuccess = "Attendance marked successfully.",
-    statusFailed = "Failed to mark attendance on the server.",
-    debugInfo = "Debug Info: {0}",
 
     createClassroomTitle = "Create Classroom",
     createdSuccess = "Classroom Created Successfully!",
@@ -381,14 +379,14 @@ private val EnglishStrings = AppStrings(
     confirmJoin = "Confirm & Join Classroom",
     joinFailed = "Failed to join classroom.",
 
-    startSessionTitle = "Start Session: {0}",
-    configSession = "Configure Attendance Session",
+    startSessionTitle = "Start Attendance: {0}",
+    configSession = "Configure Attendance Window",
     dateLabel = "Date",
     startTimeLabel = "Start Time",
     endTimeLabel = "End Time",
     timeValidation = "Validation error: Start time must be before end time.",
     startAttendance = "Start Attendance",
-    createSessionFailed = "Failed to create session",
+    createSessionFailed = "Failed to start attendance",
 
     attendanceTitle = "Attendance: {0}",
     sessionIdLine = "Session ID: {0}",
@@ -399,7 +397,9 @@ private val EnglishStrings = AppStrings(
     roleStudent = "Student",
     statusPresent = "PRESENT",
     statusAbsent = "ABSENT",
+    statusScheduled = "SCHEDULED",
     statusActive = "ACTIVE",
+    statusEnded = "ENDED",
     statusInactive = "INACTIVE",
 
     notLoggedIn = "Not logged in",
@@ -408,10 +408,7 @@ private val EnglishStrings = AppStrings(
     emailExists = "An account with this email already exists.",
     serverError = "Server error ({0}). Please try again.",
     cannotConnect = "Cannot connect to server. Make sure the backend is running. Details: {0}",
-    unexpectedError = "An unexpected error occurred.",
-    permissionsDenied = "Permissions denied. BLE functionality may not work.",
-    bluetoothUnsupported = "Bluetooth not supported on this device",
-    bluetoothEnableFailed = "Could not request Bluetooth enable"
+    unexpectedError = "An unexpected error occurred."
 )
 
 /** 角色名本地化 */
@@ -425,9 +422,10 @@ fun AppStrings.attendanceStatus(status: String?): String = when (status) {
     else -> status ?: statusInactive
 }
 
-/** 考勤会话状态本地化（服务端返回 ACTIVE / INACTIVE） */
+/** 考勤场次有效状态本地化（服务端返回 SCHEDULED / ACTIVE / INACTIVE） */
 fun AppStrings.sessionStatus(status: String?): String = when (status) {
+    "SCHEDULED" -> statusScheduled
     "ACTIVE" -> statusActive
-    "INACTIVE", null -> statusInactive
-    else -> status
+    "INACTIVE" -> statusEnded
+    else -> status ?: statusEnded
 }

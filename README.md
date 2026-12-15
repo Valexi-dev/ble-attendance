@@ -1,6 +1,6 @@
-# BLE 蓝牙考勤系统
+# 课堂考勤系统
 
-一套基于蓝牙低功耗（BLE）的课堂考勤系统，包含 Android 客户端与 Spring Boot / MySQL 后端。教师可以创建班级和考勤任务，学生加入班级后通过蓝牙完成签到核验。客户端支持中英文界面切换（默认中文）。
+一套课堂考勤系统，包含 Android 客户端与 Spring Boot / MySQL 后端。教师可以创建班级、按时间窗发起签到；学生加入班级后在班级详情点击「立即签到」，由服务端确认本班是否存在进行中的签到并直接写出勤，不使用蓝牙、定位或人脸核验。客户端支持中英文界面切换（默认中文）。
 
 ## 仓库结构
 
@@ -12,7 +12,7 @@
 - Android Studio，Android SDK 36，兼容 Java 11 的 Android 工具链。
 - Java 21，用于运行 Spring Boot 后端。
 - MySQL 8 或兼容的 MySQL 服务。
-- 支持蓝牙的实体 Android 设备或模拟器。
+- Android 8.0（API 26）及以上的设备或模拟器，无需蓝牙硬件。
 
 ## 运行后端
 
@@ -76,6 +76,30 @@
      -d '{"email":"teacher1@gmail.com","password":"password123"}'
    ```
 
+## 考勤流程与接口
+
+### 教师发起 / 结束签到
+
+- 教师进入班级详情，点击「发起签到」，选择日期与开始/结束时间（`POST /api/attendance/sessions`，请求体 `{"classId": 10, "date": "2026-12-13", "startTime": "08:00", "endTime": "09:00", "teacherId": 1}`）。服务端会校验提交的 `teacherId` 是该班级的任课教师，学生或其他教师发起的请求会被拒绝。
+- 场次状态由服务器判定：未到开始时间为「未开始」，处于 `[开始, 结束)` 为「进行中」，教师结束或到达结束时间后为「已结束」。是否可签到不再依赖手机持续广播，离开界面或重进班级看到的都是服务器上的准确状态。
+- 进行中的场次可在班级详情点击「结束签到」：`POST /api/attendance/sessions/{sessionId}/stop`，请求体 `{"teacherId": 1}`，仅该班级的任课教师可操作。教师端列表提供「刷新」按钮，便于查看自然开始/结束后的状态变化。
+
+### 学生签到
+
+`POST /api/classes/{classId}/attendance/check-in`，请求体 `{"studentId": 100}`，服务端在一次事务内完成：
+
+1. 校验班级存在、用户角色为 STUDENT、且是该班成员；
+2. 以 `classId` + `date` + `status=ACTIVE` 做**加锁查询**（首次读取即 `SELECT ... FOR UPDATE`，按 id 倒序），在 Java 中用注入的北京时间 Clock 判断 `[开始, 结束)`，多场重叠时取 id 最大（最新发起）的一场；
+3. 锁定该场次后读取或补建出勤记录并置为 PRESENT。重复点击幂等；教师发起签到后才加入班级的学生也能直接签到，不依赖预建记录。
+
+该事务显式使用 `READ_COMMITTED` 隔离级别，并先锁场次行、再锁记录行，教师结束签到使用同一把场次行锁，因此并发点击/多端同时签到不会触发 `uk_session_student` 唯一约束冲突。
+
+成功时返回 `sessionId/classId/studentId/date/startTime/endTime/status`。本班当前没有进行中的签到（未发起、未开始、已结束、教师已结束）返回 **409**；班级不存在、非本班成员返回 404；角色不符返回 400。客户端只提交 classId 与当前登录学生 ID，不提交 `sessionId`，也不做蓝牙、定位、人脸或等待逻辑；Android 端会把 409 显示为「本班当前没有进行中的签到」的中英文提示，而不是直接展示服务器英文消息。
+
+时间统一按 `app.time-zone`（默认 `Asia/Shanghai`，北京时间）解释，结束时刻本身不可签到（左闭右开）。
+
+旧接口 `POST /api/attendance/sessions/{sessionId}/students/{studentId}/mark` 保留兼容，但同样要求场次为 ACTIVE 且处于时间窗内。
+
 ## 运行 Android 客户端
 
 1. 用 Android Studio 打开 `App_Frontend/`。
@@ -103,6 +127,16 @@ Set-Location Spring_Backend/ble-attendance-backend
 Set-Location App_Frontend
 .\gradlew.bat test
 ```
+
+后端回归测试覆盖：北京时间与其他时区的判定、`[开始, 结束)` 边界、班级隔离、无进行中场次（409）、重复签到幂等、教师发起后入班、教师发起者校验、结束签到与角色校验，分别见 `AttendanceServiceCheckInTest`、`AttendanceServiceTimeWindowTest`、`AttendanceClockConfigTest`。
+
+### 验收建议
+
+1. 教师账号创建班级并「发起签到」，把时间窗设为当前时间前后；学生账号在该班级点击「立即签到」，应成功并在「我的考勤历史」中看到 PRESENT。
+2. 教师点击「结束签到」后学生再签，应提示没有进行中的签到；时间窗结束后签到同样失败。
+3. 同一学生加入多个班级时，在本班签到只影响本班场次；教师发起签到后才入班的学生无需预建记录也能签到。
+4. 连续点击「立即签到」只产生一条出勤记录（服务端幂等）；并发多端同时签到也应全部成功且只有一条记录。断网或未发起签到时应出现可重试的提示，未发起时显示「本班当前没有进行中的签到」。
+5. 教师退出再进入班级，场次状态与学生签到结果保持一致；教师仍可在历史场次中手动查看和修改出勤。教师可用「刷新」查看自然开始/结束后的状态。
 
 ## 配置与安全
 

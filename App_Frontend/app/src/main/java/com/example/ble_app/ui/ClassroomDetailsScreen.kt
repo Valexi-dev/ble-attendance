@@ -12,31 +12,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.example.ble_app.bluetooth.BleAdvertiser
-import com.example.ble_app.bluetooth.BleScanner
 import com.example.ble_app.data.AttendanceSession
+import com.example.ble_app.data.CheckInResult
 import com.example.ble_app.data.Classroom
-import com.example.ble_app.data.NetworkConfig
 import com.example.ble_app.data.Repository
 import com.example.ble_app.data.StudentAttendanceHistoryRecord
 import com.example.ble_app.i18n.LocalStrings
 import com.example.ble_app.i18n.attendanceStatus
 import com.example.ble_app.i18n.fill
 import com.example.ble_app.i18n.sessionStatus
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
 
-private enum class StudentScanStatus { INITIAL, SCANNING, BEACON, SUCCESS, FAILED }
+/** 学生签到请求状态：只有提交中禁用按钮，成功/失败后都允许再次主动点击。 */
+private enum class CheckInState { IDLE, SUBMITTING, SUCCESS, NO_SESSION, ERROR }
+
+private val PresentGreen = Color(0xFF2E7D32)
+private val StatusOrange = Color(0xFFE65100)
+private val ErrorRed = Color(0xFFC62828)
+
+private fun sessionStatusColor(status: String?): Color = when (status) {
+    "ACTIVE" -> PresentGreen
+    "SCHEDULED" -> StatusOrange
+    else -> Color.Gray
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClassroomDetailsScreen(
     classroom: Classroom,
-    initialActiveSessionId: Int? = null,
-    bleAdvertiser: BleAdvertiser,
-    bleScanner: BleScanner,
     onStartSessionClick: () -> Unit,
     onSessionClick: (Int) -> Unit,
     onBack: () -> Unit
@@ -45,116 +48,101 @@ fun ClassroomDetailsScreen(
     val user by Repository.currentUser.collectAsState()
     val isTeacher = user?.role == "TEACHER"
 
-    // BLE States
-    val isAdvertising by bleAdvertiser.isAdvertising.collectAsState()
-    val isScanning by bleScanner.isScanning.collectAsState()
-    val detected by bleScanner.detectedAttendance.collectAsState()
-    val detectedSessionId by bleScanner.detectedSessionId.collectAsState()
-    val debugInfo by bleScanner.debugInfo.collectAsState()
-    val errorMsg by bleAdvertiser.errorMessage.collectAsState()
-
-    // Backend session/history data lists
     var sessions by remember { mutableStateOf<List<AttendanceSession>>(emptyList()) }
     var studentHistory by remember { mutableStateOf<List<StudentAttendanceHistoryRecord>>(emptyList()) }
-    var loadingData by remember { mutableStateOf(false) }
-    var scanStatus by remember { mutableStateOf(StudentScanStatus.INITIAL) }
-    var scanErrorMessage by remember { mutableStateOf<String?>(null) }
-    var attendanceMarkedSuccess by remember { mutableStateOf(false) }
+    var loadingData by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var requestSequence by remember { mutableStateOf(0) }
+    var stopping by remember { mutableStateOf(false) }
+    var stopError by remember { mutableStateOf<String?>(null) }
+    var checkInState by remember { mutableStateOf(CheckInState.IDLE) }
+    var checkInMessage by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
 
+    // 只采用最后一次刷新的结果，避免首次加载与签到后的刷新互相覆盖
     fun refreshData() {
+        val requestId = requestSequence + 1
+        requestSequence = requestId
         loadingData = true
+        loadError = null
         scope.launch {
             try {
                 if (isTeacher) {
-                    sessions = Repository.getSessionsForClassroom(classroom.classId)
+                    val data = Repository.getSessionsForClassroom(classroom.classId)
+                    if (requestId == requestSequence) sessions = data
                 } else {
-                    studentHistory = Repository.getStudentAttendanceHistory(classroom.classId)
+                    val data = Repository.getStudentAttendanceHistory(classroom.classId)
+                    if (requestId == requestSequence) studentHistory = data
                 }
             } catch (e: Exception) {
-                // handle error smoothly
+                if (requestId == requestSequence) loadError = e.message ?: strings.loadRecordsFailed
             } finally {
-                loadingData = false
+                if (requestId == requestSequence) loadingData = false
             }
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(classroom.classId) {
         refreshData()
+    }
 
-        // Auto-start advertiser if teacher just configured a new session
-        if (isTeacher && initialActiveSessionId != null) {
-            val payload = "${NetworkConfig.BLE_PAYLOAD_PREFIX}$initialActiveSessionId"
-            bleAdvertiser.startAdvertising(NetworkConfig.ATTENDANCE_SERVICE_UUID, payload)
+    fun checkIn() {
+        if (checkInState == CheckInState.SUBMITTING) {
+            return
+        }
+        checkInState = CheckInState.SUBMITTING
+        checkInMessage = null
+        scope.launch {
+            // 只提交班级和当前学生：场次完全由服务端判定，客户端不拼时间、不选 sessionId
+            when (val result = Repository.checkIn(classroom.classId)) {
+                is CheckInResult.Success -> {
+                    checkInState = CheckInState.SUCCESS
+                    checkInMessage = strings.statusSuccess
+                    refreshData()
+                }
+                CheckInResult.NoActiveSession -> {
+                    checkInState = CheckInState.NO_SESSION
+                    checkInMessage = strings.checkInNoSession
+                }
+                is CheckInResult.Failure -> {
+                    checkInState = CheckInState.ERROR
+                    checkInMessage = result.message
+                }
+            }
         }
     }
 
-    // Monitor for student BLE scanner target matching
-    LaunchedEffect(detected, detectedSessionId) {
-        if (!isTeacher && detected && detectedSessionId != null) {
-            val targetSessionId = detectedSessionId!!
-            bleScanner.stopScanning()
-            scanStatus = StudentScanStatus.BEACON
-
-            // Dummy face-verification delay layer
-            delay(1500)
-
+    fun stopSession(sessionId: Int) {
+        if (stopping) {
+            return
+        }
+        stopping = true
+        stopError = null
+        scope.launch {
             try {
-                Repository.markAttendance(targetSessionId)
-                scanStatus = StudentScanStatus.SUCCESS
-                attendanceMarkedSuccess = true
+                val stopped = Repository.stopAttendanceSession(sessionId)
+                // 先用服务端返回的已结束场次替换本地数据，刷新失败时也不会继续显示“签到进行中”
+                sessions = sessions.map { if (it.sessionId == stopped.sessionId) stopped else it }
                 refreshData()
             } catch (e: Exception) {
-                scanErrorMessage = e.message
-                scanStatus = StudentScanStatus.FAILED
+                stopError = e.message ?: strings.stopSessionFailed
+            } finally {
+                stopping = false
             }
         }
     }
 
-    // Coroutine to automatically stop teacher BLE advertiser at session end time
-    LaunchedEffect(isAdvertising, sessions, initialActiveSessionId) {
-        if (isTeacher && isAdvertising) {
-            val currentActiveId = initialActiveSessionId ?: sessions.firstOrNull()?.sessionId
-            val activeSession = sessions.find { it.sessionId == currentActiveId } ?: sessions.firstOrNull()
-            if (activeSession != null) {
-                scope.launch {
-                    while (bleAdvertiser.isAdvertising.value) {
-                        try {
-                            val sdf = SimpleDateFormat("HH:mm", Locale.US)
-                            val nowStr = sdf.format(Date())
-                            if (nowStr >= activeSession.endTime) {
-                                bleAdvertiser.stopAdvertising()
-                                break
-                            }
-                        } catch (e: Exception) {
-                            // ignore errors in time check
-                        }
-                        delay(30000) // check every 30 seconds
-                    }
-                }
-            }
-        }
-    }
-
-    val statusMessage = when (scanStatus) {
-        StudentScanStatus.INITIAL -> strings.statusInitial
-        StudentScanStatus.SCANNING -> strings.statusScanning
-        StudentScanStatus.BEACON -> strings.statusBeacon
-        StudentScanStatus.SUCCESS -> strings.statusSuccess
-        StudentScanStatus.FAILED -> scanErrorMessage ?: strings.statusFailed
-    }
+    // 与学生签到一致：多场重叠时使用 id 最大（最新发起）的有效场次
+    val activeSession = sessions.filter { it.status == "ACTIVE" }.maxByOrNull { it.sessionId }
+    val initialLoading = loadingData && sessions.isEmpty()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(classroom.name) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        bleAdvertiser.stopAdvertising()
-                        bleScanner.stopScanning()
-                        onBack()
-                    }) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 }
@@ -181,47 +169,74 @@ fun ClassroomDetailsScreen(
                     Text(strings.attendanceControl, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (isAdvertising) {
-                        Button(
-                            onClick = { bleAdvertiser.stopAdvertising() },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
-                        ) {
-                            Text(strings.stopAdvertising)
+                    if (initialLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.loading, style = MaterialTheme.typography.bodyMedium)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(strings.bleActive, color = Color(0xFF2E7D32), style = MaterialTheme.typography.bodyMedium)
+                    } else if (loadError != null && sessions.isEmpty()) {
+                        // 首次加载失败时不要误显示“没有进行中的签到”，也不要提供发起入口
+                        Text(strings.loadRecordsFailed, color = ErrorRed)
+                    } else if (activeSession != null) {
                         Text(
-                            strings.payload.fill(
-                                "${NetworkConfig.BLE_PAYLOAD_PREFIX}${initialActiveSessionId ?: sessions.firstOrNull()?.sessionId ?: ""}"
-                            ),
-                            style = MaterialTheme.typography.bodySmall
+                            strings.sessionLive.fill(activeSession.startTime, activeSession.endTime),
+                            color = PresentGreen,
+                            style = MaterialTheme.typography.bodyMedium
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { stopSession(activeSession.sessionId) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !stopping,
+                            colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                        ) {
+                            Text(strings.stopSession)
+                        }
                     } else {
+                        Text(strings.noActiveSession, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = onStartSessionClick,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(strings.startNewSession)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(strings.bleInactive, style = MaterialTheme.typography.bodyMedium)
                     }
 
-                    errorMsg?.let { Text(it, color = Color.Red) }
+                    stopError?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, color = ErrorRed)
+                    }
                 }
 
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(strings.previousSessions, style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.previousSessions, style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { refreshData() }, enabled = !loadingData) {
+                            Text(strings.refresh)
+                        }
+                    }
                     Text(strings.sessionHint, style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                if (loadingData) {
+                if (loadingData && sessions.isEmpty()) {
                     item {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
+                        }
+                    }
+                } else if (loadError != null) {
+                    item {
+                        Text(loadError!!, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { refreshData() }) {
+                            Text(strings.retry)
                         }
                     }
                 } else if (sessions.isEmpty()) {
@@ -244,7 +259,7 @@ fun ClassroomDetailsScreen(
                                 Text(
                                     strings.sessionMeta.fill(session.sessionId, strings.sessionStatus(session.status)),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.Gray
+                                    color = sessionStatusColor(session.status)
                                 )
                             }
                         }
@@ -256,58 +271,58 @@ fun ClassroomDetailsScreen(
                     Text(strings.attendanceCheck, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (isScanning) {
-                        Button(
-                            onClick = { bleScanner.stopScanning() },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
-                        ) {
-                            Text(strings.stopScanning)
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                attendanceMarkedSuccess = false
-                                scanErrorMessage = null
-                                scanStatus = StudentScanStatus.SCANNING
-                                bleScanner.startScanning(NetworkConfig.ATTENDANCE_SERVICE_UUID)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !attendanceMarkedSuccess
-                        ) {
-                            Text(strings.scanForAttendance)
-                        }
+                    Button(
+                        onClick = { checkIn() },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = checkInState != CheckInState.SUBMITTING
+                    ) {
+                        Text(
+                            when (checkInState) {
+                                CheckInState.SUBMITTING -> strings.checkInSending
+                                CheckInState.ERROR -> strings.retry
+                                else -> strings.checkInNow
+                            }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    val isSuccess = checkInState == CheckInState.SUCCESS
+                    val isError = checkInState == CheckInState.ERROR
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (attendanceMarkedSuccess) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
+                            containerColor = when {
+                                isSuccess -> Color(0xFFE8F5E9)
+                                isError -> Color(0xFFFFEBEE)
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
                         )
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            if (attendanceMarkedSuccess) {
-                                Text(
-                                    strings.recordedHeader,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color(0xFF2E7D32)
-                                )
-                                Text(statusMessage)
-                            } else {
-                                Text(
-                                    strings.statusHeader,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color(0xFFC62828)
-                                )
-                                Text(statusMessage)
-                            }
+                            Text(
+                                if (isSuccess) strings.recordedHeader else strings.statusHeader,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = when {
+                                    isSuccess -> PresentGreen
+                                    isError -> ErrorRed
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Text(
+                                when (checkInState) {
+                                    CheckInState.SUCCESS -> checkInMessage ?: strings.statusSuccess
+                                    CheckInState.SUBMITTING -> strings.checkInSending
+                                    else -> checkInMessage ?: strings.checkInHint
+                                },
+                                color = when {
+                                    isSuccess -> PresentGreen
+                                    isError -> ErrorRed
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(strings.debugInfo.fill(debugInfo), style = MaterialTheme.typography.bodySmall)
                 }
 
                 item {
@@ -316,10 +331,17 @@ fun ClassroomDetailsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                if (loadingData) {
+                if (loadingData && studentHistory.isEmpty()) {
                     item {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
+                        }
+                    }
+                } else if (loadError != null) {
+                    item {
+                        Text(loadError!!, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { refreshData() }) {
+                            Text(strings.retry)
                         }
                     }
                 } else if (studentHistory.isEmpty()) {
@@ -348,7 +370,7 @@ fun ClassroomDetailsScreen(
                                 Text(
                                     text = strings.attendanceStatus(record.status),
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = if (record.status == "PRESENT") Color(0xFF2E7D32) else Color(0xFFC62828)
+                                    color = if (record.status == "PRESENT") PresentGreen else ErrorRed
                                 )
                             }
                         }
