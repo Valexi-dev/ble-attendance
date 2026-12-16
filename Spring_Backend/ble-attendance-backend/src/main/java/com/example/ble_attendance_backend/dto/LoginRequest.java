@@ -9,4 +9,8 @@ public record LoginRequest(
         String email,
         @NotBlank(message = "password is required")
         String password) {
+    /** 与注册一致：邮箱两端空格在登录校验前去掉，密码保持原样。 */
+    public LoginRequest {
+        email = email == null ? null : email.trim();
+    }
 }

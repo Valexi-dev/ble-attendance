@@ -63,7 +63,16 @@ object Repository {
 
     suspend fun register(email: String, password: String, role: String): User {
         try {
-            return NetworkConfig.apiService.register(RegisterRequest(email, password, role))
+            // 邮箱去首尾空格后提交，密码保持用户输入原样
+            return NetworkConfig.apiService.register(RegisterRequest(email.trim(), password, role))
+        } catch (e: HttpException) {
+            // 注册页使用注册场景的提示，避免把登录失败文案显示出来
+            val message = when (e.code()) {
+                409 -> LanguageManager.strings().emailExists
+                400 -> LanguageManager.strings().registerInvalid
+                else -> parseError(e)
+            }
+            throw Exception(message)
         } catch (e: Throwable) {
             throw Exception(parseError(e))
         }

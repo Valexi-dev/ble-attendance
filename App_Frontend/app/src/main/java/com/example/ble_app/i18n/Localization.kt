@@ -84,6 +84,9 @@ class AppStrings(
     val registerAccount: String,
     val registerAs: String,
     val registerFailed: String,
+    val registerInvalid: String,
+    val invalidEmail: String,
+    val invalidPassword: String,
 
     // 工作台
     val teacherDashboard: String,
@@ -207,6 +210,9 @@ private val ChineseStrings = AppStrings(
     registerAccount = "注册账号",
     registerAs = "注册为{0}",
     registerFailed = "注册失败，该账号可能已存在。",
+    registerInvalid = "注册信息不符合要求，请检查邮箱格式与密码（8~120 位）。",
+    invalidEmail = "邮箱格式不正确，请填写完整邮箱地址，例如 name@example.com。",
+    invalidPassword = "密码需为 8~120 位字符，且不能只包含空格。",
 
     teacherDashboard = "教师工作台",
     studentDashboard = "学生工作台",
@@ -323,6 +329,9 @@ private val EnglishStrings = AppStrings(
     registerAccount = "Register Account",
     registerAs = "Register as {0}",
     registerFailed = "Registration failed. Account might already exist.",
+    registerInvalid = "Registration details are invalid. Check the email format and password (8-120 characters).",
+    invalidEmail = "Enter a valid email address, for example name@example.com.",
+    invalidPassword = "Password must be 8-120 characters and cannot be only spaces.",
 
     teacherDashboard = "Teacher Dashboard",
     studentDashboard = "Student Dashboard",

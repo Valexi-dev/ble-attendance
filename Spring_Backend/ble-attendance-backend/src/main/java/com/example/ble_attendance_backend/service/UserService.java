@@ -31,7 +31,8 @@ public class UserService {
 
     @Transactional
     public UserResponse register(RegisterRequest request) {
-        String email = request.email().trim().toLowerCase();
+        // 邮箱大小写不敏感且跨角色唯一，密码按用户原始输入保存
+        String email = request.email().trim().toLowerCase(java.util.Locale.ROOT);
         if (userRepository.findByEmailIgnoreCase(email).isPresent()) {
             throw new ConflictException("An account with that email already exists");
         }
