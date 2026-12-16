@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,4 +24,13 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @Query("select r from AttendanceRecord r where r.session.id = :sessionId and r.student.id = :studentId")
     Optional<AttendanceRecord> findBySessionIdAndStudentIdForUpdate(@Param("sessionId") Long sessionId,
                                                                    @Param("studentId") Long studentId);
+
+    /**
+     * 删除班级前清理该班所有考勤记录（不区分场次是否仍在进行）。
+     * 用显式子查询定位 session_id，避免依赖隐式关联删除。
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from AttendanceRecord r where r.session.id in "
+            + "(select s.id from AttendanceSession s where s.classroom.id = :classroomId)")
+    int deleteByClassroomId(@Param("classroomId") Long classroomId);
 }

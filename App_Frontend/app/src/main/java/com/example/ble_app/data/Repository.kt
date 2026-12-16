@@ -53,6 +53,8 @@ object Repository {
 
     suspend fun login(email: String, password: String): User {
         try {
+            // 切换账号时先丢弃上一个账号的会话 Cookie，再建立新的登录会话
+            NetworkConfig.clearSession()
             val user = NetworkConfig.apiService.login(LoginRequest(email, password))
             _currentUser.value = user
             return user
@@ -81,6 +83,7 @@ object Repository {
     fun logout() {
         _currentUser.value = null
         _classrooms.value = emptyList()
+        NetworkConfig.clearSession()
     }
 
     suspend fun fetchClassrooms() {
@@ -123,6 +126,63 @@ object Repository {
             fetchClassrooms()
         } catch (e: Throwable) {
             throw Exception(parseError(e))
+        }
+    }
+
+    /**
+     * 学生退出班级。服务端成功后立即从本机列表移除，随后由工作台进入时重新拉取；
+     * 后续刷新失败也不会反过来报“退出失败”。
+     */
+    suspend fun leaveClassroom(classId: Int) {
+        if (_currentUser.value == null) {
+            throw Exception(LanguageManager.strings().notLoggedIn)
+        }
+        try {
+            val response = NetworkConfig.apiService.leaveClassroom(classId)
+            if (!response.isSuccessful) {
+                throw HttpException(response)
+            }
+        } catch (e: HttpException) {
+            throw Exception(removalError(e, LanguageManager.strings().leaveClassroomNotFound))
+        } catch (e: Throwable) {
+            throw Exception(parseError(e))
+        }
+        removeClassroomLocally(classId)
+    }
+
+    /**
+     * 教师删除自己的班级。服务端成功后立即从本机列表移除，随后由工作台进入时重新拉取；
+     * 后续刷新失败也不会反过来报“删除失败”。
+     */
+    suspend fun deleteClassroom(classId: Int) {
+        if (_currentUser.value == null) {
+            throw Exception(LanguageManager.strings().notLoggedIn)
+        }
+        try {
+            val response = NetworkConfig.apiService.deleteClassroom(classId)
+            if (!response.isSuccessful) {
+                throw HttpException(response)
+            }
+        } catch (e: HttpException) {
+            throw Exception(removalError(e, LanguageManager.strings().classroomNotFound))
+        } catch (e: Throwable) {
+            throw Exception(parseError(e))
+        }
+        removeClassroomLocally(classId)
+    }
+
+    private fun removeClassroomLocally(classId: Int) {
+        _classrooms.value = _classrooms.value.filterNot { it.classId == classId }
+    }
+
+    /** 把破坏性操作的 401/403/404 转换成当前语言的提示，避免直接显示服务器英文消息。 */
+    private fun removalError(e: HttpException, notFoundMessage: String): String {
+        val strings = LanguageManager.strings()
+        return when (e.code()) {
+            401 -> strings.sessionExpired
+            403 -> strings.permissionDenied
+            404 -> notFoundMessage
+            else -> strings.serverError.fill(e.code())
         }
     }
 

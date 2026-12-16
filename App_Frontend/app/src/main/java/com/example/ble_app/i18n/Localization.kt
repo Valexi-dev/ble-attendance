@@ -67,6 +67,7 @@ class AppStrings(
     val retry: String,
     val refresh: String,
     val loading: String,
+    val submitting: String,
     val logout: String,
 
     // 登录 / 注册
@@ -127,6 +128,20 @@ class AppStrings(
     val noHistory: String,
     val statusSuccess: String,
 
+    // 退出 / 删除班级
+    val leaveClassroom: String,
+    val leaveClassroomTitle: String,
+    val leaveClassroomMessage: String,
+    val leaveClassroomConfirm: String,
+    val leaveClassroomFailed: String,
+    val leaveClassroomNotFound: String,
+    val deleteClassroom: String,
+    val deleteClassroomTitle: String,
+    val deleteClassroomMessage: String,
+    val deleteClassroomConfirm: String,
+    val deleteClassroomFailed: String,
+    val classroomNotFound: String,
+
     // 创建 / 加入班级
     val createClassroomTitle: String,
     val createdSuccess: String,
@@ -179,7 +194,9 @@ class AppStrings(
     val emailExists: String,
     val serverError: String,
     val cannotConnect: String,
-    val unexpectedError: String
+    val unexpectedError: String,
+    val sessionExpired: String,
+    val permissionDenied: String
 )
 
 private val ChineseStrings = AppStrings(
@@ -194,6 +211,7 @@ private val ChineseStrings = AppStrings(
     retry = "重试",
     refresh = "刷新",
     loading = "加载中…",
+    submitting = "提交中…",
     logout = "退出登录",
 
     teacherLogin = "教师登录",
@@ -251,6 +269,19 @@ private val ChineseStrings = AppStrings(
     noHistory = "该班级暂无你的考勤记录。",
     statusSuccess = "签到成功。",
 
+    leaveClassroom = "退出班级",
+    leaveClassroomTitle = "退出班级？",
+    leaveClassroomMessage = "确定要退出「{0}」吗？退出后将无法在该班签到或查看个人考勤历史；你可以用班级码重新加入，历史考勤记录会保留。",
+    leaveClassroomConfirm = "确认退出",
+    leaveClassroomFailed = "退出班级失败，请重试。",
+    leaveClassroomNotFound = "班级不存在，或你已不在该班。",
+    deleteClassroom = "删除班级",
+    deleteClassroomTitle = "永久删除班级？",
+    deleteClassroomMessage = "确定要永久删除「{0}」吗？该班级的全部成员关系、所有签到场次及考勤记录都会被永久删除，班级码立即失效。你的账号和其他班级不受影响，此操作无法撤销。",
+    deleteClassroomConfirm = "永久删除",
+    deleteClassroomFailed = "删除班级失败，请重试。",
+    classroomNotFound = "班级不存在，可能已被删除。",
+
     createClassroomTitle = "创建班级",
     createdSuccess = "班级创建成功！",
     nameLine = "名称：{0}",
@@ -298,7 +329,9 @@ private val ChineseStrings = AppStrings(
     emailExists = "该邮箱已被注册。",
     serverError = "服务器错误（{0}），请重试。",
     cannotConnect = "无法连接服务器，请确认后端已启动。详情：{0}",
-    unexpectedError = "发生未知错误。"
+    unexpectedError = "发生未知错误。",
+    sessionExpired = "登录已失效，请重新登录。",
+    permissionDenied = "你没有权限执行该操作。"
 )
 
 private val EnglishStrings = AppStrings(
@@ -313,6 +346,7 @@ private val EnglishStrings = AppStrings(
     retry = "Retry",
     refresh = "Refresh",
     loading = "Loading...",
+    submitting = "Submitting...",
     logout = "Logout",
 
     teacherLogin = "Teacher Login",
@@ -370,6 +404,19 @@ private val EnglishStrings = AppStrings(
     noHistory = "No attendance history found for you in this class.",
     statusSuccess = "Attendance marked successfully.",
 
+    leaveClassroom = "LEAVE CLASS",
+    leaveClassroomTitle = "Leave this class?",
+    leaveClassroomMessage = "Leave \"{0}\"? You will no longer be able to check in or view your attendance history in this class. You can rejoin later with the class code, and your attendance history will be kept.",
+    leaveClassroomConfirm = "Leave Class",
+    leaveClassroomFailed = "Failed to leave the class. Please retry.",
+    leaveClassroomNotFound = "This class does not exist, or you are no longer a member.",
+    deleteClassroom = "DELETE CLASS",
+    deleteClassroomTitle = "Permanently delete this class?",
+    deleteClassroomMessage = "Permanently delete \"{0}\"? All memberships, attendance sessions and attendance records of this class will be deleted forever, and the class code will stop working. Your account and other classes are not affected. This cannot be undone.",
+    deleteClassroomConfirm = "Delete Permanently",
+    deleteClassroomFailed = "Failed to delete the class. Please retry.",
+    classroomNotFound = "This class does not exist. It may have been deleted.",
+
     createClassroomTitle = "Create Classroom",
     createdSuccess = "Classroom Created Successfully!",
     nameLine = "Name: {0}",
@@ -417,7 +464,9 @@ private val EnglishStrings = AppStrings(
     emailExists = "An account with this email already exists.",
     serverError = "Server error ({0}). Please try again.",
     cannotConnect = "Cannot connect to server. Make sure the backend is running. Details: {0}",
-    unexpectedError = "An unexpected error occurred."
+    unexpectedError = "An unexpected error occurred.",
+    sessionExpired = "Your login has expired. Please log in again.",
+    permissionDenied = "You do not have permission to perform this action."
 )
 
 /** 角色名本地化 */

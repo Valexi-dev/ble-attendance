@@ -100,6 +100,12 @@
 
 旧接口 `POST /api/attendance/sessions/{sessionId}/students/{studentId}/mark` 保留兼容，但同样要求场次为 ACTIVE 且处于时间窗内。
 
+### 学生退出班级 / 教师删除班级
+
+- 学生退出：`DELETE /api/classrooms/{classId}/membership`，无请求体，成功返回 `204`。只删除当前登录学生在该班的成员关系，历史考勤记录保留。退出后不能在该班签到或查看个人历史；使用仍然有效的班级码重新加入后，原有考勤记录仍可查询。非成员重复退出返回 `404`；退班采用限定 `classroom.id` 与 `student.id` 的条件删除并根据影响行数判定，并发重复退班只有一笔成功，其余返回 `404`。
+- 教师删除：`DELETE /api/classrooms/{classId}`，无请求体，成功返回 `204`。仅班级创建者可操作，事务内按「考勤记录 → 签到场次 → 成员关系 → 班级」的顺序清理（`AttendanceRecord` 的 `session_id` 外键最先处理），不删除用户账号，也不影响该教师的其它班级，班级码立即失效。删除他人班级返回 `403`，班级不存在或重复删除返回 `404`。
+- 身份校验：登录成功时后端把账号 ID 写入 Spring `HttpSession`（登录响应体保持不变）。上述两个删除接口只信任会话中的账号，不接受客户端传入或可伪造的用户 ID；未登录返回 `401`，角色或归属不符返回 `403`。Android 端在内存中保存登录 Cookie，退出登录或切换账号时清空，避免串用上一个账号的会话。
+
 ## 运行 Android 客户端
 
 1. 用 Android Studio 打开 `App_Frontend/`。
@@ -128,7 +134,7 @@ Set-Location App_Frontend
 .\gradlew.bat test
 ```
 
-后端回归测试覆盖：北京时间与其他时区的判定、`[开始, 结束)` 边界、班级隔离、无进行中场次（409）、重复签到幂等、教师发起后入班、教师发起者校验、结束签到与角色校验，分别见 `AttendanceServiceCheckInTest`、`AttendanceServiceTimeWindowTest`、`AttendanceClockConfigTest`。
+后端回归测试覆盖：北京时间与其他时区的判定、`[开始, 结束)` 边界、班级隔离、无进行中场次（409）、重复签到幂等、教师发起后入班、教师发起者校验、结束签到与角色校验，分别见 `AttendanceServiceCheckInTest`、`AttendanceServiceTimeWindowTest`、`AttendanceClockConfigTest`。退班/删除班级的登录会话鉴权、401/403/404、退班后再入班、带考勤关联的删除顺序见 `ClassroomRemovalApiTest`、`ClassroomServiceRemovalTest`。
 
 ### 验收建议
 
@@ -142,4 +148,4 @@ Set-Location App_Frontend
 
 请勿提交密码、API Key、本地数据库配置、构建产物或与本机相关的 IDE 文件。后端数据库凭据通过环境变量（本地）或 `.env`（Docker）提供；与具体设备相关的 Android 接口地址修改，除非是要随版本发布的配置，否则建议保留在本地。
 
-另外注意：后端启动时会自动创建 `teacher1@~teacher10@`、`student1@~student100@` 等测试账号（密码为 `password123`），且当前登录流程不含 Token 鉴权。如需公网长期开放，请先移除测试数据初始化逻辑并补充鉴权与 HTTPS。
+另外注意：后端启动时会自动创建 `teacher1@~teacher10@`、`student1@~student100@` 等测试账号（密码为 `password123`）。登录接口不返回 Token，退班/删除班级依赖 `HttpSession` 会话校验，其余接口仍沿用原有请求参数中的用户 ID 以兼容旧客户端。如需公网长期开放，请先移除测试数据初始化逻辑，并为所有接口补充统一的鉴权与 HTTPS。

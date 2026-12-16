@@ -114,6 +114,13 @@ class MainActivity : ComponentActivity() {
                                     classroom = screen.classroom,
                                     onStartSessionClick = { currentScreen = Screen.AttendanceSessionConfig(screen.classroom) },
                                     onSessionClick = { sessionId -> currentScreen = Screen.AttendanceRecords(sessionId, screen.classroom) },
+                                    onClassroomRemoved = {
+                                        currentScreen = if (user?.role == "TEACHER") {
+                                            Screen.TeacherDashboard
+                                        } else {
+                                            Screen.StudentDashboard
+                                        }
+                                    },
                                     onBack = {
                                         currentScreen = if (user?.role == "TEACHER") {
                                             Screen.TeacherDashboard
