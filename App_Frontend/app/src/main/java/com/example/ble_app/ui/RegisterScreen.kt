@@ -86,6 +86,14 @@ fun RegisterScreen(
                             error = strings.emptyCredentials
                             return@Button
                         }
+                        if (!isValidRegistrationEmail(email)) {
+                            error = strings.invalidEmail
+                            return@Button
+                        }
+                        if (!isValidRegistrationPassword(password)) {
+                            error = strings.invalidPassword
+                            return@Button
+                        }
                         loading = true
                         error = null
                         scope.launch {
