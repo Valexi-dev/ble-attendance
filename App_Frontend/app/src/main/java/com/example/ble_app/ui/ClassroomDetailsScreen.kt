@@ -42,6 +42,7 @@ fun ClassroomDetailsScreen(
     classroom: Classroom,
     onStartSessionClick: () -> Unit,
     onSessionClick: (Int) -> Unit,
+    onClassroomRemoved: () -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -57,6 +58,9 @@ fun ClassroomDetailsScreen(
     var stopError by remember { mutableStateOf<String?>(null) }
     var checkInState by remember { mutableStateOf(CheckInState.IDLE) }
     var checkInMessage by remember { mutableStateOf<String?>(null) }
+    var showRemovalDialog by remember { mutableStateOf(false) }
+    var removingClassroom by remember { mutableStateOf(false) }
+    var removalError by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -133,6 +137,32 @@ fun ClassroomDetailsScreen(
         }
     }
 
+    // 学生退班 / 教师删班：防重复提交，失败时保留对话框并显示可重试的本地化提示
+    fun submitRemoval() {
+        if (removingClassroom) {
+            return
+        }
+        removingClassroom = true
+        removalError = null
+        scope.launch {
+            try {
+                if (isTeacher) {
+                    Repository.deleteClassroom(classroom.classId)
+                } else {
+                    Repository.leaveClassroom(classroom.classId)
+                }
+                // 服务端已成功且本机列表已移除，立即返回对应工作台
+                showRemovalDialog = false
+                onClassroomRemoved()
+            } catch (e: Exception) {
+                removalError = e.message
+                    ?: if (isTeacher) strings.deleteClassroomFailed else strings.leaveClassroomFailed
+            } finally {
+                removingClassroom = false
+            }
+        }
+    }
+
     // 与学生签到一致：多场重叠时使用 id 最大（最新发起）的有效场次
     val activeSession = sessions.filter { it.status == "ACTIVE" }.maxByOrNull { it.sessionId }
     val initialLoading = loadingData && sessions.isEmpty()
@@ -162,6 +192,17 @@ fun ClassroomDetailsScreen(
                 Text(strings.classroomIdLine.fill(classroom.classId), style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider()
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        removalError = null
+                        showRemovalDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
+                ) {
+                    Text(if (isTeacher) strings.deleteClassroom else strings.leaveClassroom)
+                }
             }
 
             if (isTeacher) {
@@ -378,5 +419,56 @@ fun ClassroomDetailsScreen(
                 }
             }
         }
+    }
+
+    // 二次确认：显示班级名与后果，可取消；提交中禁止重复点击和关闭
+    if (showRemovalDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!removingClassroom) {
+                    showRemovalDialog = false
+                }
+            },
+            title = {
+                Text(if (isTeacher) strings.deleteClassroomTitle else strings.leaveClassroomTitle)
+            },
+            text = {
+                Column {
+                    Text(
+                        if (isTeacher) {
+                            strings.deleteClassroomMessage.fill(classroom.name)
+                        } else {
+                            strings.leaveClassroomMessage.fill(classroom.name)
+                        }
+                    )
+                    removalError?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, color = ErrorRed)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { submitRemoval() }, enabled = !removingClassroom) {
+                    Text(
+                        if (removingClassroom) {
+                            strings.submitting
+                        } else if (isTeacher) {
+                            strings.deleteClassroomConfirm
+                        } else {
+                            strings.leaveClassroomConfirm
+                        },
+                        color = ErrorRed
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRemovalDialog = false },
+                    enabled = !removingClassroom
+                ) {
+                    Text(strings.cancel)
+                }
+            }
+        )
     }
 }

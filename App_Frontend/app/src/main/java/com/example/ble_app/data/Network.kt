@@ -1,8 +1,13 @@
 package com.example.ble_app.data
 
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.*
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 
 interface ApiService {
     // AUTH
@@ -24,6 +29,14 @@ interface ApiService {
 
     @POST("api/classrooms/join")
     suspend fun joinClassroom(@Body request: JoinClassRequest): Classroom
+
+    /** 学生退出班级：服务端从登录会话识别学生身份，只删除本人成员关系。 */
+    @DELETE("api/classrooms/{classId}/membership")
+    suspend fun leaveClassroom(@Path("classId") classId: Int): Response<Unit>
+
+    /** 教师删除自己创建的班级：服务端校验登录身份与班级归属。 */
+    @DELETE("api/classrooms/{classId}")
+    suspend fun deleteClassroom(@Path("classId") classId: Int): Response<Unit>
 
     @GET("api/classrooms/{classroomId}")
     suspend fun getClassroomById(@Path("classroomId") classroomId: Int): Classroom
@@ -88,15 +101,57 @@ data class CreateSessionRequest(
     val teacherId: Int
 )
 
+/**
+ * 登录会话 Cookie 只保存在内存中。登录成功后服务端返回的 JSESSIONID 会自动随请求发送，
+ * 退出登录或切换账号时清空，避免把上一个账号的会话带给下一个账号。
+ */
+private object InMemorySessionCookies : CookieJar {
+    private val saved = mutableListOf<Cookie>()
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val now = System.currentTimeMillis()
+        saved.removeAll { stored ->
+            cookies.any { incoming ->
+                incoming.name() == stored.name() &&
+                    incoming.domain() == stored.domain() &&
+                    incoming.path() == stored.path()
+            }
+        }
+        saved.addAll(cookies.filter { it.expiresAt() > now })
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        saved.removeAll { it.expiresAt() <= now }
+        return saved.filter { it.matches(url) }
+    }
+
+    @Synchronized
+    fun clear() {
+        saved.clear()
+    }
+}
+
 object NetworkConfig {
     // Centralized Base URL
     const val API_BASE_URL = "http://180.76.250.209:8080/"
 
     val apiService: ApiService by lazy {
+        val client = OkHttpClient.Builder()
+            .cookieJar(InMemorySessionCookies)
+            .build()
         Retrofit.Builder()
             .baseUrl(API_BASE_URL)
+            .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(ApiService::class.java)
+    }
+
+    /** 退出登录或切换账号前清空内存中的登录会话。 */
+    fun clearSession() {
+        InMemorySessionCookies.clear()
     }
 }

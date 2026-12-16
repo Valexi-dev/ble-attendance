@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -32,4 +33,9 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from AttendanceSession s where s.id = :sessionId")
     Optional<AttendanceSession> findByIdForUpdate(@Param("sessionId") Long sessionId);
+
+    /** 删除班级时批量清理该班全部签到场次（考勤记录须先由业务层删除）。 */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from AttendanceSession s where s.classroom.id = :classroomId")
+    int deleteByClassroomId(@Param("classroomId") Long classroomId);
 }

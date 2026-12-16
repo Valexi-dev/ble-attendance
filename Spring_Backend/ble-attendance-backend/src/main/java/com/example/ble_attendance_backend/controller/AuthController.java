@@ -1,11 +1,14 @@
 package com.example.ble_attendance_backend.controller;
 
+import com.example.ble_attendance_backend.auth.AuthSession;
 import com.example.ble_attendance_backend.dto.ApiError;
 import com.example.ble_attendance_backend.dto.LoginRequest;
 import com.example.ble_attendance_backend.dto.LoginResponse;
 import com.example.ble_attendance_backend.dto.RegisterRequest;
 import com.example.ble_attendance_backend.dto.UserResponse;
 import com.example.ble_attendance_backend.service.UserService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,9 +28,21 @@ public class AuthController {
         this.userService = userService;
     }
 
+    /**
+     * 登录成功时把账号 ID 绑定到 HttpSession，供退班/删除班级等接口校验身份；
+     * 响应体保持原有结构，客户端无需解析额外字段。
+     */
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(userService.login(request));
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request,
+                                               HttpServletRequest servletRequest) {
+        LoginResponse response = userService.login(request);
+        // 换账号登录时丢弃旧会话，避免上一个账号的身份被继续复用
+        HttpSession existingSession = servletRequest.getSession(false);
+        if (existingSession != null) {
+            existingSession.invalidate();
+        }
+        servletRequest.getSession(true).setAttribute(AuthSession.USER_ID, response.userId());
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/register")
