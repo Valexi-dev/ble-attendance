@@ -4,7 +4,8 @@ import com.example.ble_attendance_backend.entity.Classroom;
 import com.example.ble_attendance_backend.repository.ClassroomMembershipRepository;
 import java.time.Instant;
 
-public record ClassroomResponse(Long classId, String name, String code, Long teacherId, long memberCount, Instant createdAt) {
+public record ClassroomResponse(Long classId, String name, String code, Long teacherId, long memberCount,
+                                Instant createdAt, boolean joinOpen) {
     public static ClassroomResponse from(Classroom classroom, ClassroomMembershipRepository membershipRepository) {
         return new ClassroomResponse(
                 classroom.getId(),
@@ -12,6 +13,7 @@ public record ClassroomResponse(Long classId, String name, String code, Long tea
                 classroom.getCode(),
                 classroom.getTeacher().getId(),
                 membershipRepository.countByClassroom(classroom),
-                classroom.getCreatedAt());
+                classroom.getCreatedAt(),
+                !Boolean.FALSE.equals(classroom.getJoinOpen()));
     }
 }

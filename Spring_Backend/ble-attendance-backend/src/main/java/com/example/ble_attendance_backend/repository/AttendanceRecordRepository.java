@@ -2,6 +2,7 @@ package com.example.ble_attendance_backend.repository;
 
 import com.example.ble_attendance_backend.entity.AttendanceRecord;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,6 +16,10 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     Optional<AttendanceRecord> findBySessionIdAndStudentId(Long sessionId, Long studentId);
     boolean existsBySessionIdAndStudentId(Long sessionId, Long studentId);
     List<AttendanceRecord> findBySessionClassroomIdAndStudentIdOrderBySessionDateDescSessionStartTimeDesc(Long classroomId, Long studentId);
+    List<AttendanceRecord> findBySessionClassroomId(Long classroomId);
+    List<AttendanceRecord> findBySessionClassroomIdAndStudentId(Long classroomId, Long studentId);
+    List<AttendanceRecord> findBySessionIdIn(Collection<Long> sessionIds);
+    long countBySessionIdAndStatus(Long sessionId, com.example.ble_attendance_backend.entity.AttendanceStatus status);
 
     /**
      * 签到时的加锁读取：当前读可以拿到其他事务刚提交的记录，

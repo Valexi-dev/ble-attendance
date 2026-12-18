@@ -1,5 +1,9 @@
 package com.example.ble_app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,7 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.ble_app.data.AttendanceSession
 import com.example.ble_app.data.CheckInResult
 import com.example.ble_app.data.Classroom
@@ -19,11 +25,13 @@ import com.example.ble_app.data.Repository
 import com.example.ble_app.data.StudentAttendanceHistoryRecord
 import com.example.ble_app.i18n.LocalStrings
 import com.example.ble_app.i18n.attendanceStatus
+import com.example.ble_app.i18n.checkInModeLabel
 import com.example.ble_app.i18n.fill
 import com.example.ble_app.i18n.sessionStatus
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
-/** 学生签到请求状态：只有提交中禁用按钮，成功/失败后都允许再次主动点击。 */
 private enum class CheckInState { IDLE, SUBMITTING, SUCCESS, NO_SESSION, ERROR }
 
 private val PresentGreen = Color(0xFF2E7D32)
@@ -42,11 +50,20 @@ fun ClassroomDetailsScreen(
     classroom: Classroom,
     onStartSessionClick: () -> Unit,
     onSessionClick: (Int) -> Unit,
+    onOpenMembers: () -> Unit,
+    onOpenTeacherStats: () -> Unit,
+    onOpenStudentStats: () -> Unit,
+    onOpenLeave: () -> Unit,
+    onOpenAppeal: () -> Unit,
+    onOpenRollCall: () -> Unit,
     onClassroomRemoved: () -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val user by Repository.currentUser.collectAsState()
+    val classrooms by Repository.classrooms.collectAsState()
+    val currentClassroom = classrooms.firstOrNull { it.classId == classroom.classId } ?: classroom
     val isTeacher = user?.role == "TEACHER"
 
     var sessions by remember { mutableStateOf<List<AttendanceSession>>(emptyList()) }
@@ -58,13 +75,21 @@ fun ClassroomDetailsScreen(
     var stopError by remember { mutableStateOf<String?>(null) }
     var checkInState by remember { mutableStateOf(CheckInState.IDLE) }
     var checkInMessage by remember { mutableStateOf<String?>(null) }
+    var codeInput by remember { mutableStateOf("") }
+    var cameraDenied by remember { mutableStateOf(false) }
     var showRemovalDialog by remember { mutableStateOf(false) }
     var removingClassroom by remember { mutableStateOf(false) }
     var removalError by remember { mutableStateOf<String?>(null) }
 
+    // 班级设置
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameInput by remember { mutableStateOf(currentClassroom.name) }
+    var showResetCodeDialog by remember { mutableStateOf(false) }
+    var settingsBusy by remember { mutableStateOf(false) }
+    var settingsError by remember { mutableStateOf<String?>(null) }
+
     val scope = rememberCoroutineScope()
 
-    // 只采用最后一次刷新的结果，避免首次加载与签到后的刷新互相覆盖
     fun refreshData() {
         val requestId = requestSequence + 1
         requestSequence = requestId
@@ -72,12 +97,11 @@ fun ClassroomDetailsScreen(
         loadError = null
         scope.launch {
             try {
-                if (isTeacher) {
-                    val data = Repository.getSessionsForClassroom(classroom.classId)
-                    if (requestId == requestSequence) sessions = data
-                } else {
-                    val data = Repository.getStudentAttendanceHistory(classroom.classId)
-                    if (requestId == requestSequence) studentHistory = data
+                val data = Repository.getSessionsForClassroom(currentClassroom.classId)
+                if (requestId == requestSequence) sessions = data
+                if (!isTeacher) {
+                    val history = Repository.getStudentAttendanceHistory(currentClassroom.classId)
+                    if (requestId == requestSequence) studentHistory = history
                 }
             } catch (e: Exception) {
                 if (requestId == requestSequence) loadError = e.message ?: strings.loadRecordsFailed
@@ -87,46 +111,75 @@ fun ClassroomDetailsScreen(
         }
     }
 
-    LaunchedEffect(classroom.classId) {
-        refreshData()
-    }
-
-    fun checkIn() {
-        if (checkInState == CheckInState.SUBMITTING) {
-            return
-        }
+    fun submitCheckIn(code: String? = null, qrToken: String? = null, mode: String = "NORMAL") {
+        if (checkInState == CheckInState.SUBMITTING) return
         checkInState = CheckInState.SUBMITTING
         checkInMessage = null
         scope.launch {
-            // 只提交班级和当前学生：场次完全由服务端判定，客户端不拼时间、不选 sessionId
-            when (val result = Repository.checkIn(classroom.classId)) {
+            when (val result = Repository.checkIn(currentClassroom.classId, code, qrToken)) {
                 is CheckInResult.Success -> {
                     checkInState = CheckInState.SUCCESS
-                    checkInMessage = strings.statusSuccess
+                    checkInMessage = "${strings.statusSuccess} ${strings.attendanceStatus(result.record.status)}"
+                    codeInput = ""
                     refreshData()
                 }
                 CheckInResult.NoActiveSession -> {
                     checkInState = CheckInState.NO_SESSION
                     checkInMessage = strings.checkInNoSession
                 }
+                is CheckInResult.InvalidCredential -> {
+                    checkInState = CheckInState.ERROR
+                    checkInMessage = strings.invalidCodeOrQr
+                }
                 is CheckInResult.Failure -> {
                     checkInState = CheckInState.ERROR
                     checkInMessage = result.message
+                }
+                is CheckInResult.Blocked -> {
+                    checkInState = CheckInState.ERROR
+                    checkInMessage = if (result.reason == "LEAVE") strings.checkInBlockedLeave else strings.checkInBlockedAdjusted
+                    refreshData()
                 }
             }
         }
     }
 
-    fun stopSession(sessionId: Int) {
-        if (stopping) {
-            return
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (!contents.isNullOrBlank()) {
+            val token = if (contents.contains(":")) contents.substringAfterLast(":") else contents
+            submitCheckIn(qrToken = token, mode = "QR")
         }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            cameraDenied = false
+            val options = ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setBeepEnabled(false)
+                setOrientationLocked(true)
+                setPrompt(strings.scanQr)
+            }
+            scanLauncher.launch(options)
+        } else {
+            cameraDenied = true
+        }
+    }
+
+    val isForeground = rememberIsForeground()
+    LaunchedEffect(currentClassroom.classId, isForeground) {
+        if (isForeground) refreshData()
+    }
+
+    fun stopSession(sessionId: Int) {
+        if (stopping) return
         stopping = true
         stopError = null
         scope.launch {
             try {
                 val stopped = Repository.stopAttendanceSession(sessionId)
-                // 先用服务端返回的已结束场次替换本地数据，刷新失败时也不会继续显示“签到进行中”
                 sessions = sessions.map { if (it.sessionId == stopped.sessionId) stopped else it }
                 refreshData()
             } catch (e: Exception) {
@@ -137,21 +190,14 @@ fun ClassroomDetailsScreen(
         }
     }
 
-    // 学生退班 / 教师删班：防重复提交，失败时保留对话框并显示可重试的本地化提示
     fun submitRemoval() {
-        if (removingClassroom) {
-            return
-        }
+        if (removingClassroom) return
         removingClassroom = true
         removalError = null
         scope.launch {
             try {
-                if (isTeacher) {
-                    Repository.deleteClassroom(classroom.classId)
-                } else {
-                    Repository.leaveClassroom(classroom.classId)
-                }
-                // 服务端已成功且本机列表已移除，立即返回对应工作台
+                if (isTeacher) Repository.deleteClassroom(currentClassroom.classId)
+                else Repository.leaveClassroom(currentClassroom.classId)
                 showRemovalDialog = false
                 onClassroomRemoved()
             } catch (e: Exception) {
@@ -165,12 +211,12 @@ fun ClassroomDetailsScreen(
 
     // 与学生签到一致：多场重叠时使用 id 最大（最新发起）的有效场次
     val activeSession = sessions.filter { it.status == "ACTIVE" }.maxByOrNull { it.sessionId }
-    val initialLoading = loadingData && sessions.isEmpty()
+    val initialLoading = loadingData && sessions.isEmpty() && studentHistory.isEmpty()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(classroom.name) },
+                title = { Text(currentClassroom.name) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
@@ -187,25 +233,90 @@ fun ClassroomDetailsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text(strings.classroomCode.fill(classroom.code), style = MaterialTheme.typography.headlineSmall)
+                Text(strings.classroomCode.fill(currentClassroom.code), style = MaterialTheme.typography.headlineSmall)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(strings.classroomIdLine.fill(classroom.classId), style = MaterialTheme.typography.bodyMedium)
-                Spacer(modifier = Modifier.height(16.dp))
+                Text(strings.classroomIdLine.fill(currentClassroom.classId), style = MaterialTheme.typography.bodyMedium)
+                Text(strings.memberCount.fill(currentClassroom.memberCount ?: 0), style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    if (currentClassroom.joinOpen == false) strings.joinOpenOff else strings.joinOpenOn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (currentClassroom.joinOpen == false) ErrorRed else PresentGreen
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        removalError = null
-                        showRemovalDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
-                ) {
-                    Text(if (isTeacher) strings.deleteClassroom else strings.leaveClassroom)
+                if (isTeacher) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { renameInput = currentClassroom.name; settingsError = null; showRenameDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.renameClassroom) }
+                        OutlinedButton(
+                            onClick = { settingsError = null; showResetCodeDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.resetClassCode) }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.joinOpenLabel, style = MaterialTheme.typography.bodyMedium)
+                            Text(strings.classSettings, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(
+                            checked = currentClassroom.joinOpen != false,
+                            enabled = !settingsBusy,
+                            onCheckedChange = { open ->
+                                if (!settingsBusy) {
+                                    settingsBusy = true
+                                    settingsError = null
+                                    scope.launch {
+                                        try {
+                                            Repository.updateJoinOpen(currentClassroom.classId, open)
+                                        } catch (e: Exception) {
+                                            settingsError = e.message ?: strings.actionFailed
+                                        } finally {
+                                            settingsBusy = false
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    settingsError?.let { Text(it, color = ErrorRed, style = MaterialTheme.typography.bodySmall) }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            removalError = null
+                            showRemovalDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
+                    ) { Text(strings.leaveClassroom) }
                 }
             }
 
             if (isTeacher) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onOpenMembers, modifier = Modifier.weight(1f)) { Text(strings.members) }
+                        OutlinedButton(onClick = onOpenTeacherStats, modifier = Modifier.weight(1f)) { Text(strings.classStats) }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onOpenLeave, modifier = Modifier.weight(1f)) { Text(strings.leaveApproval) }
+                        OutlinedButton(onClick = onOpenAppeal, modifier = Modifier.weight(1f)) { Text(strings.appealCenter) }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onOpenRollCall, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings.randomRollCall)
+                    }
+                }
+
                 item {
                     Text(strings.attendanceControl, style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -217,13 +328,17 @@ fun ClassroomDetailsScreen(
                             Text(strings.loading, style = MaterialTheme.typography.bodyMedium)
                         }
                     } else if (loadError != null && sessions.isEmpty()) {
-                        // 首次加载失败时不要误显示“没有进行中的签到”，也不要提供发起入口
                         Text(strings.loadRecordsFailed, color = ErrorRed)
+                        TextButton(onClick = { refreshData() }) { Text(strings.retry) }
                     } else if (activeSession != null) {
                         Text(
                             strings.sessionLive.fill(activeSession.startTime, activeSession.endTime),
                             color = PresentGreen,
                             style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "${strings.checkInMode}: ${strings.checkInModeLabel(activeSession.checkInMode)}",
+                            style = MaterialTheme.typography.bodySmall
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
@@ -231,20 +346,14 @@ fun ClassroomDetailsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !stopping,
                             colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
-                        ) {
-                            Text(strings.stopSession)
-                        }
+                        ) { Text(strings.stopSession) }
                     } else {
                         Text(strings.noActiveSession, style = MaterialTheme.typography.bodyMedium)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = onStartSessionClick,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Button(onClick = onStartSessionClick, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.startNewSession)
                         }
                     }
-
                     stopError?.let {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(it, color = ErrorRed)
@@ -259,9 +368,7 @@ fun ClassroomDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(strings.previousSessions, style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { refreshData() }, enabled = !loadingData) {
-                            Text(strings.refresh)
-                        }
+                        TextButton(onClick = { refreshData() }, enabled = !loadingData) { Text(strings.refresh) }
                     }
                     Text(strings.sessionHint, style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -276,29 +383,26 @@ fun ClassroomDetailsScreen(
                 } else if (loadError != null) {
                     item {
                         Text(loadError!!, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { refreshData() }) {
-                            Text(strings.retry)
-                        }
+                        TextButton(onClick = { refreshData() }) { Text(strings.retry) }
                     }
                 } else if (sessions.isEmpty()) {
-                    item {
-                        Text(strings.noSessions, style = MaterialTheme.typography.bodyMedium)
-                    }
+                    item { Text(strings.noSessions, style = MaterialTheme.typography.bodyMedium) }
                 } else {
-                    items(sessions) { session ->
+                    items(sessions, key = { it.sessionId }) { session ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSessionClick(session.sessionId) }
+                                .then(
+                                    if (isTeacher) Modifier.clickable { onSessionClick(session.sessionId) }
+                                    else Modifier
+                                )
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(strings.dateLine.fill(session.date), style = MaterialTheme.typography.titleMedium)
+                                Text(strings.timeLine.fill(session.startTime, session.endTime), style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    strings.timeLine.fill(session.startTime, session.endTime),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    strings.sessionMeta.fill(session.sessionId, strings.sessionStatus(session.status)),
+                                    "${strings.checkInModeLabel(session.checkInMode)} | ${strings.sessionStatus(session.status)}" +
+                                        if (isTeacher) " | ${strings.classStats} →" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = sessionStatusColor(session.status)
                                 )
@@ -306,28 +410,127 @@ fun ClassroomDetailsScreen(
                         }
                     }
                 }
-            } else {
-                // Student View
-                item {
-                    Text(strings.attendanceCheck, style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(8.dp))
 
-                    Button(
-                        onClick = { checkIn() },
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            removalError = null
+                            showRemovalDialog = true
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = checkInState != CheckInState.SUBMITTING
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed)
+                    ) { Text(strings.deleteClassroom) }
+                }
+            } else {
+                // ===== 学生视图 =====
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onOpenStudentStats, modifier = Modifier.weight(1f)) {
+                            Text(strings.personalStats)
+                        }
+                        OutlinedButton(onClick = onOpenLeave, modifier = Modifier.weight(1f)) {
+                            Text(strings.leaveRequest)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onOpenAppeal, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings.appeal)
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text(strings.attendanceCheck, style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { refreshData() }, enabled = !loadingData) { Text(strings.refresh) }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val session = activeSession
+                    if (session == null) {
+                        Text(strings.noActiveSession, style = MaterialTheme.typography.bodyMedium)
+                    } else {
                         Text(
-                            when (checkInState) {
-                                CheckInState.SUBMITTING -> strings.checkInSending
-                                CheckInState.ERROR -> strings.retry
-                                else -> strings.checkInNow
-                            }
+                            "${strings.sessionLive.fill(session.startTime, session.endTime)}",
+                            color = PresentGreen,
+                            style = MaterialTheme.typography.bodyMedium
                         )
+                        Text("${strings.checkInMode}: ${strings.checkInModeLabel(session.checkInMode)}",
+                            style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        when (session.checkInMode) {
+                            "CODE" -> {
+                                Text(strings.sessionCodeHint, style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(
+                                    value = codeInput,
+                                    onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) },
+                                    label = { Text(strings.enterCode) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = checkInState != CheckInState.SUBMITTING,
+                                    singleLine = true
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = { submitCheckIn(code = codeInput.trim(), mode = "CODE") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = checkInState != CheckInState.SUBMITTING && codeInput.isNotBlank()
+                                ) {
+                                    Text(if (checkInState == CheckInState.SUBMITTING) strings.checkInSending else strings.verifyAndCheckIn)
+                                }
+                            }
+                            "QR" -> {
+                                Button(
+                                    onClick = {
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+                                            == PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            cameraDenied = false
+                                            val options = ScanOptions().apply {
+                                                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                                setBeepEnabled(false)
+                                                setOrientationLocked(true)
+                                                setPrompt(strings.scanQr)
+                                            }
+                                            scanLauncher.launch(options)
+                                        } else {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = checkInState != CheckInState.SUBMITTING
+                                ) {
+                                    Text(if (checkInState == CheckInState.SUBMITTING) strings.checkInSending else strings.scanQr)
+                                }
+                                if (cameraDenied) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(strings.cameraPermissionDenied, color = ErrorRed, style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                                        Text(strings.grantCamera)
+                                    }
+                                }
+                            }
+                            else -> {
+                                Button(
+                                    onClick = { submitCheckIn() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = checkInState != CheckInState.SUBMITTING
+                                ) {
+                                    Text(
+                                        when (checkInState) {
+                                            CheckInState.SUBMITTING -> strings.checkInSending
+                                            CheckInState.ERROR -> strings.retry
+                                            else -> strings.checkInNow
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
+                    Spacer(modifier = Modifier.height(12.dp))
                     val isSuccess = checkInState == CheckInState.SUCCESS
                     val isError = checkInState == CheckInState.ERROR
                     Card(
@@ -381,37 +584,42 @@ fun ClassroomDetailsScreen(
                 } else if (loadError != null) {
                     item {
                         Text(loadError!!, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { refreshData() }) {
-                            Text(strings.retry)
-                        }
+                        TextButton(onClick = { refreshData() }) { Text(strings.retry) }
                     }
                 } else if (studentHistory.isEmpty()) {
-                    item {
-                        Text(strings.noHistory, style = MaterialTheme.typography.bodyMedium)
-                    }
+                    item { Text(strings.noHistory, style = MaterialTheme.typography.bodyMedium) }
                 } else {
-                    items(studentHistory) { record ->
+                    items(studentHistory, key = { it.sessionId }) { record ->
+                        val bg = when (record.status) {
+                            "PRESENT" -> Color(0xFFE8F5E9)
+                            "LATE" -> Color(0xFFFFF3E0)
+                            "LEAVE" -> Color(0xFFE3F2FD)
+                            "PENDING" -> Color(0xFFFFF8E1)
+                            else -> Color(0xFFFFEBEE)
+                        }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (record.status == "PRESENT") Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
-                            )
+                            colors = CardDefaults.cardColors(containerColor = bg)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .padding(16.dp)
-                                    .fillMaxWidth(),
+                                modifier = Modifier.padding(16.dp).fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(record.date, style = MaterialTheme.typography.titleMedium)
                                     Text("${record.startTime} - ${record.endTime}", style = MaterialTheme.typography.bodyMedium)
                                 }
                                 Text(
                                     text = strings.attendanceStatus(record.status),
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = if (record.status == "PRESENT") PresentGreen else ErrorRed
+                                    color = when (record.status) {
+                                        "PRESENT" -> PresentGreen
+                                        "LATE" -> StatusOrange
+                                        "LEAVE" -> Color(0xFF1565C0)
+                                        "PENDING" -> StatusOrange
+                                        else -> ErrorRed
+                                    }
                                 )
                             }
                         }
@@ -421,25 +629,15 @@ fun ClassroomDetailsScreen(
         }
     }
 
-    // 二次确认：显示班级名与后果，可取消；提交中禁止重复点击和关闭
     if (showRemovalDialog) {
         AlertDialog(
-            onDismissRequest = {
-                if (!removingClassroom) {
-                    showRemovalDialog = false
-                }
-            },
-            title = {
-                Text(if (isTeacher) strings.deleteClassroomTitle else strings.leaveClassroomTitle)
-            },
+            onDismissRequest = { if (!removingClassroom) showRemovalDialog = false },
+            title = { Text(if (isTeacher) strings.deleteClassroomTitle else strings.leaveClassroomTitle) },
             text = {
                 Column {
                     Text(
-                        if (isTeacher) {
-                            strings.deleteClassroomMessage.fill(classroom.name)
-                        } else {
-                            strings.leaveClassroomMessage.fill(classroom.name)
-                        }
+                        if (isTeacher) strings.deleteClassroomMessage.fill(currentClassroom.name)
+                        else strings.leaveClassroomMessage.fill(currentClassroom.name)
                     )
                     removalError?.let {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -450,24 +648,97 @@ fun ClassroomDetailsScreen(
             confirmButton = {
                 TextButton(onClick = { submitRemoval() }, enabled = !removingClassroom) {
                     Text(
-                        if (removingClassroom) {
-                            strings.submitting
-                        } else if (isTeacher) {
-                            strings.deleteClassroomConfirm
-                        } else {
-                            strings.leaveClassroomConfirm
-                        },
+                        if (removingClassroom) strings.submitting
+                        else if (isTeacher) strings.deleteClassroomConfirm else strings.leaveClassroomConfirm,
                         color = ErrorRed
                     )
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { showRemovalDialog = false },
-                    enabled = !removingClassroom
-                ) {
+                TextButton(onClick = { showRemovalDialog = false }, enabled = !removingClassroom) {
                     Text(strings.cancel)
                 }
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!settingsBusy) showRenameDialog = false },
+            title = { Text(strings.renameClassroom) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = renameInput,
+                        onValueChange = { renameInput = it },
+                        label = { Text(strings.newName) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    settingsError?.let { Text(it, color = ErrorRed) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !settingsBusy,
+                    onClick = {
+                        if (renameInput.isBlank()) {
+                            settingsError = strings.emptyName
+                            return@TextButton
+                        }
+                        settingsBusy = true
+                        settingsError = null
+                        scope.launch {
+                            try {
+                                Repository.renameClassroom(currentClassroom.classId, renameInput.trim())
+                                showRenameDialog = false
+                                Repository.fetchClassrooms()
+                            } catch (e: Exception) {
+                                settingsError = e.message ?: strings.actionFailed
+                            } finally {
+                                settingsBusy = false
+                            }
+                        }
+                    }
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }, enabled = !settingsBusy) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showResetCodeDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!settingsBusy) showResetCodeDialog = false },
+            title = { Text(strings.resetClassCodeTitle) },
+            text = {
+                Column {
+                    Text(strings.resetClassCodeMessage)
+                    settingsError?.let { Text(it, color = ErrorRed) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !settingsBusy,
+                    onClick = {
+                        settingsBusy = true
+                        settingsError = null
+                        scope.launch {
+                            try {
+                                Repository.resetClassCode(currentClassroom.classId)
+                                showResetCodeDialog = false
+                                Repository.fetchClassrooms()
+                            } catch (e: Exception) {
+                                settingsError = e.message ?: strings.actionFailed
+                            } finally {
+                                settingsBusy = false
+                            }
+                        }
+                    }
+                ) { Text(strings.resetClassCode, color = ErrorRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetCodeDialog = false }, enabled = !settingsBusy) { Text(strings.cancel) }
             }
         )
     }

@@ -255,6 +255,8 @@ class ClassroomRemovalApiTest {
 
         when(membershipRepository.existsByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(false);
         when(classroomRepository.findByCodeIgnoreCase("ABC234")).thenReturn(Optional.of(classroom));
+        // 该班允许自由入班（Mockito 对未 stub 的 Boolean 返回 false，重入用例必须明确开启）
+        when(classroom.getJoinOpen()).thenReturn(true);
 
         mockMvc.perform(post("/api/classrooms/join")
                         .contentType(MediaType.APPLICATION_JSON)

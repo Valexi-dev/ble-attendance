@@ -14,6 +14,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, Long> {
     List<AttendanceSession> findByClassroomIdOrderByDateDescStartTimeDesc(Long classroomId);
+    List<AttendanceSession> findByClassroomIdAndDateBetweenOrderByDateAscStartTimeAsc(Long classroomId,
+                                                                                   LocalDate from, LocalDate to);
+    List<AttendanceSession> findByClassroomIdAndDateOrderByIdDesc(Long classroomId, LocalDate date);
 
     /**
      * 签到时第一次读取候选场次就加悲观写锁（当前读），按 id 倒序返回当天该班所有 ACTIVE 场次，

@@ -12,15 +12,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.ble_app.data.Repository
 import com.example.ble_app.i18n.AppLanguage
 import com.example.ble_app.i18n.LanguageManager
 import com.example.ble_app.i18n.LocalStrings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onProfileClick: (() -> Unit)? = null) {
     val strings = LocalStrings.current
     val language by LanguageManager.language.collectAsState()
+    val user by Repository.currentUser.collectAsState()
     val context = LocalContext.current
 
     Scaffold(
@@ -41,6 +43,28 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(16.dp)
                 .fillMaxSize()
         ) {
+            if (user != null && onProfileClick != null) {
+                Text(strings.profile, style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onProfileClick() }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(avatarEmoji(user?.avatar), style = MaterialTheme.typography.headlineSmall)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(displayName(user?.name, user?.email ?: ""), style = MaterialTheme.typography.titleMedium)
+                            Text(user?.email ?: "", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("›", style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+
             Text(strings.language, style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(4.dp))
             Text(strings.languageHint, style = MaterialTheme.typography.bodySmall)

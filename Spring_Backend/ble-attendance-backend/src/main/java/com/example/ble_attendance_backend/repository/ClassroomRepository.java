@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 public interface ClassroomRepository extends JpaRepository<Classroom, Long> {
     Optional<Classroom> findByCodeIgnoreCase(String code);
     List<Classroom> findByTeacherIdOrderByCreatedAtDesc(Long teacherId);
+    long countByTeacherId(Long teacherId);
 
     /** 删除班级前锁定该行，避免与并发发起签到等操作交叉。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
