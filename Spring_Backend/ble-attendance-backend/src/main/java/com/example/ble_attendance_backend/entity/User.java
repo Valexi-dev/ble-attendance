@@ -33,6 +33,20 @@ public class User {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
+    /** 个人头像标识（内置头像 key），老账号为空时回退到默认头像。 */
+    @Column(length = 64)
+    private String avatar;
+
+    /** 学号（学生）或工号（教师）。 */
+    @Column(length = 64)
+    private String studentNo;
+
+    @Column(length = 120)
+    private String major;
+
+    @Column(length = 120)
+    private String adminClass;
+
     protected User() {
     }
 
@@ -47,6 +61,25 @@ public class User {
     public Long getId() { return id; }
     public String getEmail() { return email; }
     public String getPassword() { return password; }
+    public String getName() { return name; }
     public Role getRole() { return role; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getAvatar() { return avatar; }
+    public String getStudentNo() { return studentNo; }
+    public String getMajor() { return major; }
+    public String getAdminClass() { return adminClass; }
+
+    public void updateProfile(String name, String avatar, String studentNo, String major, String adminClass) {
+        if (name != null && !name.isBlank()) {
+            this.name = name.trim();
+        }
+        this.avatar = avatar == null ? this.avatar : avatar.trim();
+        this.studentNo = studentNo == null ? this.studentNo : studentNo.trim();
+        this.major = major == null ? this.major : major.trim();
+        this.adminClass = adminClass == null ? this.adminClass : adminClass.trim();
+    }
+
+    public void changePassword(String newPassword) {
+        this.password = newPassword;
+    }
 }

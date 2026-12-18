@@ -14,10 +14,14 @@ import com.example.ble_attendance_backend.repository.AttendanceRecordRepository;
 import com.example.ble_attendance_backend.repository.AttendanceSessionRepository;
 import com.example.ble_attendance_backend.repository.ClassroomMembershipRepository;
 import com.example.ble_attendance_backend.repository.ClassroomRepository;
+import com.example.ble_attendance_backend.repository.LeaveRequestRepository;
+import com.example.ble_attendance_backend.repository.MakeupAppealRepository;
+import com.example.ble_attendance_backend.repository.QrTokenRepository;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,17 +35,37 @@ public class ClassroomService {
     private final AttendanceRecordRepository recordRepository;
     private final AttendanceSessionRepository sessionRepository;
     private final UserService userService;
+    private final LeaveRequestRepository leaveRequestRepository;
+    private final MakeupAppealRepository makeupAppealRepository;
+    private final QrTokenRepository qrTokenRepository;
 
+    /** 兼容旧测试/旧构造：不清理新增扩展表。 */
     public ClassroomService(ClassroomRepository classroomRepository,
                             ClassroomMembershipRepository membershipRepository,
                             AttendanceRecordRepository recordRepository,
                             AttendanceSessionRepository sessionRepository,
                             UserService userService) {
+        this(classroomRepository, membershipRepository, recordRepository, sessionRepository, userService,
+                null, null, null);
+    }
+
+    @Autowired
+    public ClassroomService(ClassroomRepository classroomRepository,
+                            ClassroomMembershipRepository membershipRepository,
+                            AttendanceRecordRepository recordRepository,
+                            AttendanceSessionRepository sessionRepository,
+                            UserService userService,
+                            LeaveRequestRepository leaveRequestRepository,
+                            MakeupAppealRepository makeupAppealRepository,
+                            QrTokenRepository qrTokenRepository) {
         this.classroomRepository = classroomRepository;
         this.membershipRepository = membershipRepository;
         this.recordRepository = recordRepository;
         this.sessionRepository = sessionRepository;
         this.userService = userService;
+        this.leaveRequestRepository = leaveRequestRepository;
+        this.makeupAppealRepository = makeupAppealRepository;
+        this.qrTokenRepository = qrTokenRepository;
     }
 
     @Transactional
@@ -90,6 +114,10 @@ public class ClassroomService {
         requireRole(student, Role.STUDENT);
         Classroom classroom = classroomRepository.findByCodeIgnoreCase(normalizeCode(code))
                 .orElseThrow(() -> new ResourceNotFoundException("No classroom found for that code"));
+        // 使用包装类型判断：老数据 join_open 为 NULL 时按允许加入处理
+        if (Boolean.FALSE.equals(classroom.getJoinOpen())) {
+            throw new ForbiddenException("This classroom is not open for joining");
+        }
         if (membershipRepository.existsByClassroomIdAndStudentId(classroom.getId(), studentId)) {
             throw new ConflictException("Student is already a member of this classroom");
         }
@@ -109,9 +137,6 @@ public class ClassroomService {
 
     /**
      * 学生退出自己加入的班级：只删除本人在该班的成员关系，保留历史考勤记录。
-     *
-     * <p>退出后签到与个人历史查询会因“不是成员”被拒绝；使用仍然有效的班级码重新加入后，
-     * 历史记录按 classId + studentId 仍可查询，其他人和其他班级不受影响。</p>
      */
     @Transactional
     public void leaveClassroom(Long classroomId, Long studentId) {
@@ -120,8 +145,6 @@ public class ClassroomService {
         if (student.getRole() != Role.STUDENT) {
             throw new ForbiddenException("Only students can leave a classroom");
         }
-        // 用带 classroomId + studentId 条件的删除代替“先查后删”，避免并发重复退班删到 0 行抛异常；
-        // 删除条数为 0 说明已不是成员（或已被另一请求移除），统一映射 404。
         int deleted = membershipRepository.deleteByClassroomIdAndStudentId(classroomId, studentId);
         if (deleted == 0) {
             throw new ResourceNotFoundException("You are not a member of this classroom");
@@ -129,10 +152,7 @@ public class ClassroomService {
     }
 
     /**
-     * 教师删除自己名下的班级：事务内先清理考勤记录，再删场次、成员关系，最后删班级。
-     *
-     * <p>AttendanceRecord 依赖 session_id 外键，必须最先删除；不删除任何用户账号，
-     * 也不影响该教师的其它班级。班级码随班级行一起删除后自然失效。</p>
+     * 教师删除自己名下的班级：事务内按外键顺序清理（申诉→二维码令牌→请假→考勤记录→场次→成员→班级）。
      */
     @Transactional
     public void deleteClassroom(Long classroomId, Long teacherId) {
@@ -145,13 +165,22 @@ public class ClassroomService {
         if (!classroom.getTeacher().getId().equals(teacherId)) {
             throw new ForbiddenException("Only the classroom owner can delete this classroom");
         }
+        if (makeupAppealRepository != null) {
+            makeupAppealRepository.deleteByClassroomId(classroomId);
+        }
+        if (qrTokenRepository != null) {
+            qrTokenRepository.deleteByClassroomId(classroomId);
+        }
+        if (leaveRequestRepository != null) {
+            leaveRequestRepository.deleteByClassroomId(classroomId);
+        }
         recordRepository.deleteByClassroomId(classroomId);
         sessionRepository.deleteByClassroomId(classroomId);
         membershipRepository.deleteByClassroomId(classroomId);
         classroomRepository.deleteClassroomById(classroomId);
     }
 
-    private Classroom requireClassroom(Long classroomId) {
+    public Classroom requireClassroom(Long classroomId) {
         return classroomRepository.findById(classroomId)
                 .orElseThrow(() -> new ResourceNotFoundException("Classroom not found: " + classroomId));
     }
@@ -170,7 +199,7 @@ public class ClassroomService {
         return normalized;
     }
 
-    private String generateCode() {
+    public String generateCode() {
         StringBuilder code = new StringBuilder(6);
         for (int index = 0; index < 6; index++) {
             code.append(CODE_ALPHABET.charAt(random.nextInt(CODE_ALPHABET.length())));

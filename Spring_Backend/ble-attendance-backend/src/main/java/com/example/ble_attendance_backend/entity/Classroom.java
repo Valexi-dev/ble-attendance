@@ -35,6 +35,10 @@ public class Classroom {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
+    /** 是否允许学生凭班级码自由加入；老班级为空时按允许处理。 */
+    @Column(name = "join_open")
+    private Boolean joinOpen;
+
     @OneToMany(mappedBy = "classroom", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<ClassroomMembership> memberships = new ArrayList<>();
 
@@ -49,6 +53,7 @@ public class Classroom {
         this.code = code;
         this.teacher = teacher;
         this.createdAt = Instant.now();
+        this.joinOpen = Boolean.TRUE;
     }
 
     public Long getId() { return id; }
@@ -56,5 +61,19 @@ public class Classroom {
     public String getCode() { return code; }
     public User getTeacher() { return teacher; }
     public Instant getCreatedAt() { return createdAt; }
+    public Boolean getJoinOpen() { return joinOpen; }
+    public boolean isJoinOpen() { return joinOpen == null || joinOpen; }
     public List<ClassroomMembership> getMemberships() { return memberships; }
+
+    public void rename(String newName) {
+        this.name = newName.trim();
+    }
+
+    public void updateCode(String newCode) {
+        this.code = newCode;
+    }
+
+    public void setJoinOpen(boolean open) {
+        this.joinOpen = open;
+    }
 }

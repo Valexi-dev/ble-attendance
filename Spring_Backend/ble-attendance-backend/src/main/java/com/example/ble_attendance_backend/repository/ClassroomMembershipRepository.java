@@ -14,7 +14,10 @@ public interface ClassroomMembershipRepository extends JpaRepository<ClassroomMe
     Optional<ClassroomMembership> findByClassroomIdAndStudentId(Long classroomId, Long studentId);
     List<ClassroomMembership> findByStudentIdOrderByJoinedAtDesc(Long studentId);
     List<ClassroomMembership> findByClassroomId(Long classroomId);
+    List<ClassroomMembership> findByClassroomIdOrderByJoinedAtAsc(Long classroomId);
     long countByClassroom(Classroom classroom);
+    long countByClassroomId(Long classroomId);
+    long countByStudentId(Long studentId);
 
     /**
      * 退班时按班级与学生条件直接删除成员关系并返回删除条数。

@@ -30,24 +30,41 @@ fun AttendanceRecordsScreen(
     var records by remember { mutableStateOf<List<AttendanceRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var updatingStudentId by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
 
     fun loadRecords() {
         loading = true
+        error = null
         scope.launch {
             try {
                 records = Repository.getAttendanceRecords(sessionId)
             } catch (e: Exception) {
-                error = strings.loadRecordsFailed
+                error = e.message ?: strings.loadRecordsFailed
             } finally {
                 loading = false
             }
         }
     }
 
-    LaunchedEffect(sessionId) {
-        loadRecords()
+    fun correctStatus(studentId: Int, status: String) {
+        if (updatingStudentId != null) return
+        updatingStudentId = studentId
+        actionError = null
+        scope.launch {
+            try {
+                Repository.updateAttendanceManually(sessionId, studentId, status)
+                loadRecords()
+            } catch (e: Exception) {
+                actionError = e.message ?: strings.actionFailed
+            } finally {
+                updatingStudentId = null
+            }
+        }
     }
+
+    LaunchedEffect(sessionId) { loadRecords() }
 
     Scaffold(
         topBar = {
@@ -57,60 +74,69 @@ fun AttendanceRecordsScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
+                },
+                actions = {
+                    TextButton(onClick = { loadRecords() }, enabled = !loading) { Text(strings.refresh) }
                 }
             )
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).padding(16.dp).fillMaxSize()) {
             Text(strings.sessionIdLine.fill(sessionId), style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(16.dp))
+            actionError?.let {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(it, color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
 
-            if (loading) {
+            if (loading && records.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (error != null) {
+            } else if (error != null && records.isEmpty()) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
-                Button(onClick = { loadRecords() }) {
-                    Text(strings.retry)
-                }
+                Button(onClick = { loadRecords() }) { Text(strings.retry) }
+            } else if (records.isEmpty()) {
+                Text(strings.noSessions, style = MaterialTheme.typography.bodyMedium)
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(records) { record ->
+                    items(records, key = { it.studentId }) { record ->
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(record.email, style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        strings.statusLine.fill(strings.attendanceStatus(record.status)),
-                                        color = if (record.status == "PRESENT") Color(0xFF2E7D32) else Color(0xFFC62828)
-                                    )
-                                }
-
-                                Row {
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            try {
-                                                Repository.updateAttendanceManually(sessionId, record.studentId, "PRESENT")
-                                                loadRecords()
-                                            } catch (e: Exception) {}
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            displayName(record.name, record.email),
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        Text(
+                                            "${strings.studentNoLabel}: ${record.studentNo ?: "-"}  ${record.email}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            strings.statusLine.fill(strings.attendanceStatus(record.status)),
+                                            color = when (record.status) {
+                                                "PRESENT" -> Color(0xFF2E7D32)
+                                                "LATE" -> Color(0xFFEF6C00)
+                                                "LEAVE" -> Color(0xFF1565C0)
+                                                "PENDING" -> Color(0xFFF9A825)
+                                                else -> Color(0xFFC62828)
+                                            }
+                                        )
+                                        record.firstCheckInAt?.let {
+                                            Text("⏱ ${it.substringAfter("T").take(8)}",
+                                                style = MaterialTheme.typography.labelSmall)
                                         }
-                                    }) {
-                                        Text("P", color = Color(0xFF2E7D32))
                                     }
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            try {
-                                                Repository.updateAttendanceManually(sessionId, record.studentId, "ABSENT")
-                                                loadRecords()
-                                            } catch (e: Exception) {}
-                                        }
-                                    }) {
-                                        Text("A", color = Color(0xFFC62828))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    listOf("PRESENT" to strings.present, "LATE" to strings.late,
+                                        "LEAVE" to strings.leave, "ABSENT" to strings.absent).forEach { (status, label) ->
+                                        TextButton(
+                                            onClick = { correctStatus(record.studentId, status) },
+                                            enabled = updatingStudentId == null,
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text(label, style = MaterialTheme.typography.labelSmall) }
                                     }
                                 }
                             }

@@ -106,6 +106,8 @@ class ClassroomServiceRemovalTest {
         service.leaveClassroom(CLASS_ID, STUDENT_ID);
 
         when(membershipRepository.existsByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(false);
+        // 该班允许自由入班（Mockito 对未 stub 的 Boolean 返回 false，重入用例必须明确开启）
+        when(classroom.getJoinOpen()).thenReturn(true);
 
         ClassroomResponse response = service.joinClassroom(STUDENT_ID, "abc234");
 

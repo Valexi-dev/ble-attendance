@@ -29,9 +29,17 @@ sealed class Screen {
     object CreateClassroom : Screen()
     object JoinClassroom : Screen()
     object Settings : Screen()
+    object Profile : Screen()
     data class ClassroomDetails(val classroom: Classroom) : Screen()
     data class AttendanceSessionConfig(val classroom: Classroom) : Screen()
     data class AttendanceRecords(val sessionId: Int, val classroom: Classroom) : Screen()
+    data class LiveSession(val sessionId: Int, val classroom: Classroom) : Screen()
+    data class Members(val classroom: Classroom) : Screen()
+    data class TeacherStats(val classroom: Classroom) : Screen()
+    data class StudentStats(val classroom: Classroom) : Screen()
+    data class Leave(val classroom: Classroom) : Screen()
+    data class Appeals(val classroom: Classroom) : Screen()
+    data class RandomRollCall(val classroom: Classroom) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -47,12 +55,21 @@ class MainActivity : ComponentActivity() {
                 BLE_APPTheme {
                     var currentScreen by remember { mutableStateOf<Screen>(Screen.RoleSelection) }
                     var settingsReturnScreen by remember { mutableStateOf<Screen>(Screen.RoleSelection) }
+                    var profileReturnScreen by remember { mutableStateOf<Screen>(Screen.RoleSelection) }
                     val user by Repository.currentUser.collectAsState()
 
                     fun openSettings() {
                         settingsReturnScreen = currentScreen
                         currentScreen = Screen.Settings
                     }
+
+                    fun openProfile() {
+                        profileReturnScreen = currentScreen
+                        currentScreen = Screen.Profile
+                    }
+
+                    fun dashboardScreen(): Screen =
+                        if (user?.role == "TEACHER") Screen.TeacherDashboard else Screen.StudentDashboard
 
                     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                         Box(modifier = Modifier.padding(innerPadding)) {
@@ -88,6 +105,7 @@ class MainActivity : ComponentActivity() {
                                     onClassroomClick = { currentScreen = Screen.ClassroomDetails(it) },
                                     onCreateClassroom = { currentScreen = Screen.CreateClassroom },
                                     onSettingsClick = { openSettings() },
+                                    onProfileClick = { openProfile() },
                                     onLogout = {
                                         Repository.logout()
                                         currentScreen = Screen.RoleSelection
@@ -97,6 +115,7 @@ class MainActivity : ComponentActivity() {
                                     onClassroomClick = { currentScreen = Screen.ClassroomDetails(it) },
                                     onJoinClassroom = { currentScreen = Screen.JoinClassroom },
                                     onSettingsClick = { openSettings() },
+                                    onProfileClick = { openProfile() },
                                     onLogout = {
                                         Repository.logout()
                                         currentScreen = Screen.RoleSelection
@@ -113,27 +132,24 @@ class MainActivity : ComponentActivity() {
                                 is Screen.ClassroomDetails -> ClassroomDetailsScreen(
                                     classroom = screen.classroom,
                                     onStartSessionClick = { currentScreen = Screen.AttendanceSessionConfig(screen.classroom) },
-                                    onSessionClick = { sessionId -> currentScreen = Screen.AttendanceRecords(sessionId, screen.classroom) },
-                                    onClassroomRemoved = {
-                                        currentScreen = if (user?.role == "TEACHER") {
-                                            Screen.TeacherDashboard
-                                        } else {
-                                            Screen.StudentDashboard
+                                    onSessionClick = { sessionId ->
+                                        // 全班考勤明细接口仅任课教师可访问；学生本人记录在班级详情的学生历史中展示
+                                        if (user?.role == "TEACHER") {
+                                            currentScreen = Screen.LiveSession(sessionId, screen.classroom)
                                         }
                                     },
-                                    onBack = {
-                                        currentScreen = if (user?.role == "TEACHER") {
-                                            Screen.TeacherDashboard
-                                        } else {
-                                            Screen.StudentDashboard
-                                        }
-                                    }
+                                    onOpenMembers = { currentScreen = Screen.Members(screen.classroom) },
+                                    onOpenTeacherStats = { currentScreen = Screen.TeacherStats(screen.classroom) },
+                                    onOpenStudentStats = { currentScreen = Screen.StudentStats(screen.classroom) },
+                                    onOpenLeave = { currentScreen = Screen.Leave(screen.classroom) },
+                                    onOpenAppeal = { currentScreen = Screen.Appeals(screen.classroom) },
+                                    onOpenRollCall = { currentScreen = Screen.RandomRollCall(screen.classroom) },
+                                    onClassroomRemoved = { currentScreen = dashboardScreen() },
+                                    onBack = { currentScreen = dashboardScreen() }
                                 )
                                 is Screen.AttendanceSessionConfig -> AttendanceSessionConfigScreen(
                                     classroom = screen.classroom,
-                                    onSessionCreated = {
-                                        currentScreen = Screen.ClassroomDetails(screen.classroom)
-                                    },
+                                    onSessionCreated = { currentScreen = Screen.ClassroomDetails(screen.classroom) },
                                     onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
                                 )
                                 is Screen.AttendanceRecords -> AttendanceRecordsScreen(
@@ -141,8 +157,45 @@ class MainActivity : ComponentActivity() {
                                     classroom = screen.classroom,
                                     onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
                                 )
+                                is Screen.LiveSession -> LiveSessionScreen(
+                                    sessionId = screen.sessionId,
+                                    classroom = screen.classroom,
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.Members -> MembersScreen(
+                                    classroom = screen.classroom,
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.TeacherStats -> StatsScreen(
+                                    classroom = screen.classroom,
+                                    isTeacher = true,
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.StudentStats -> StatsScreen(
+                                    classroom = screen.classroom,
+                                    isTeacher = false,
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.Leave -> LeaveScreen(
+                                    classroom = screen.classroom,
+                                    isTeacher = user?.role == "TEACHER",
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.Appeals -> AppealScreen(
+                                    classroom = screen.classroom,
+                                    isTeacher = user?.role == "TEACHER",
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
+                                is Screen.RandomRollCall -> RandomRollCallScreen(
+                                    classroom = screen.classroom,
+                                    onBack = { currentScreen = Screen.ClassroomDetails(screen.classroom) }
+                                )
                                 is Screen.Settings -> SettingsScreen(
-                                    onBack = { currentScreen = settingsReturnScreen }
+                                    onBack = { currentScreen = settingsReturnScreen },
+                                    onProfileClick = user?.let { { openProfile() } }
+                                )
+                                is Screen.Profile -> ProfileScreen(
+                                    onBack = { currentScreen = profileReturnScreen }
                                 )
                             }
                         }
