@@ -1,9 +1,7 @@
 package com.example.ble_app.ui
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -15,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import com.example.ble_app.export.exportAndShareXlsx
 import com.example.ble_app.i18n.LocalStrings
 import com.example.ble_app.i18n.fill
 import com.google.zxing.BarcodeFormat
@@ -23,8 +21,6 @@ import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 /** 用 ZXing core 把动态二维码 payload 生成为真实二维码位图。 */
 fun generateQrBitmap(content: String, size: Int = 512): Bitmap? {
@@ -62,30 +58,13 @@ fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
 const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 /**
- * 把导出文件写入 app 私有 cache 并通过 FileProvider 分享：
- * 文件写入与流关闭放在 Dispatchers.IO；分享选择器回到主线程启动；空文件直接失败。
+ * 把导出文件写入 app 私有 cache 并通过 ExportFileProvider 分享：
+ * 由同进程非导出绑定 Service 在 Dispatchers.IO 写文件并经应用内广播回报，
+ * 分享选择器回到主线程启动；空文件直接失败。
  */
 suspend fun shareXlsx(context: Context, filename: String, bytes: ByteArray): Boolean {
     if (bytes.isEmpty()) return false
-    return try {
-        val uri: Uri = withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val file = File(dir, filename)
-            FileOutputStream(file).use { it.write(bytes) }
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }
-        withContext(Dispatchers.Main) {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = XLSX_MIME
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, filename))
-        }
-        true
-    } catch (e: Exception) {
-        false
-    }
+    return exportAndShareXlsx(context, filename, bytes)
 }
 
 /** 下载并保存/分享 Excel 的统一按钮组。 */
