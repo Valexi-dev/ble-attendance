@@ -1,3 +1,5 @@
+// 文件作用：班级数据访问接口，提供按邀请码（忽略大小写）查询、按教师查班级列表与计数、删班加锁与直接删除。
+// 关联入口：ClassroomService（建班/入班/查询/删班）、ClassroomManagementService（改名/重置邀请码）、UserService（classCount）。
 package com.example.ble_attendance_backend.repository;
 
 import com.example.ble_attendance_backend.entity.Classroom;
@@ -10,6 +12,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+// 派生查询组：按邀请码忽略大小写查找班级；按教师查班级（创建时间倒序）；统计教师创建班级数。
 public interface ClassroomRepository extends JpaRepository<Classroom, Long> {
     Optional<Classroom> findByCodeIgnoreCase(String code);
     List<Classroom> findByTeacherIdOrderByCreatedAtDesc(Long teacherId);

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 文件作用：ExportFileProvider 的路径映射配置：把应用私有 cache/exports/ 目录映射为 content://<authority>/exports/... -->
+<!-- 关联入口：AndroidManifest.xml 中 ExportFileProvider 的 android.support.FILE_PROVIDER_PATHS 元数据引用本文件；ExportComponentsTest 校验该引用。 -->
 <paths>
+<!-- name=exports 是对外 URI 的虚拟目录名；path=exports/ 对应 context.cacheDir/exports（XlsxExportService 写入位置）。 -->
     <cache-path name="exports" path="exports/" />
 </paths>

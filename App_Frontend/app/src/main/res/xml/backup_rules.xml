@@ -5,6 +5,7 @@
    Note: This file is ignored for devices older than API 31
    See https://developer.android.com/about/versions/12/backup-restore
 -->
+<!-- 文件作用：Android 11 及以下系统的自动备份规则（当前保持模板默认，未额外 include/exclude 任何数据）。 -->
 <full-backup-content>
     <!--
    <include domain="sharedpref" path="."/>

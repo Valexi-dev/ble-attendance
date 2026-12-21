@@ -1,3 +1,6 @@
+// 文件作用：补签申诉业务层：学生提交/查询申诉，教师查询/审批申诉；审批同意时把考勤记录手工更正为目标状态（PRESENT/LATE），并防止覆盖已批准请假。
+// 关联入口：AppealController；AttendanceRecord.applyManualUpdate 写入更正信息；与 LeaveService 共享考勤记录行锁顺序。
+// 【答辩定位：补签】补签申诉业务层。
 package com.example.ble_attendance_backend.service;
 
 import com.example.ble_attendance_backend.dto.AppealResponse;
@@ -31,6 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+// @Service：注入申诉/场次/考勤/成员/班级/用户仓库与业务时钟 Clock。
 @Service
 public class AppealService {
     private final MakeupAppealRepository appealRepository;
@@ -58,6 +62,8 @@ public class AppealService {
      * 再查询是否已有待审申诉并插入；并发重复提交最多一个成功，其余返回 409。
      * READ_COMMITTED 避免 MySQL 默认 REPEATABLE READ 在等待行锁后仍用旧快照漏掉首个事务刚插入的待审记录。
      */
+// 【答辩定位：补签】submit：READ_COMMITTED 事务内先校验学生角色、场次存在、班级成员、场次已结束（教师已结束或已过结束时刻）、场次允许补签；
+// 再对考勤记录加行级写锁（串行化同一学生同一场次），仅 ABSENT/LATE 可申诉，已有 PENDING 申诉抛 409；保存申诉单并记录 originalStatus。
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AppealResponse submit(Long studentId, CreateAppealRequest request) {
         User student = requireStudent(studentId);
@@ -85,6 +91,7 @@ public class AppealService {
         return AppealResponse.from(appealRepository.save(appeal));
     }
 
+// listMine：学生查询自己的申诉列表（按创建时间倒序）。
     @Transactional(readOnly = true)
     public List<AppealResponse> listMine(Long studentId) {
         requireStudent(studentId);
@@ -92,6 +99,7 @@ public class AppealService {
                 .map(AppealResponse::from).toList();
     }
 
+// listForTeacher：教师查询申诉列表；classId 非空时校验班级归属，status 可选（解析失败 400），支持按班级或教师全部班级查询。
     @Transactional(readOnly = true)
     public List<AppealResponse> listForTeacher(Long teacherId, Long classId, String status) {
         User teacher = requireTeacher(teacherId);
@@ -116,6 +124,9 @@ public class AppealService {
         return list.stream().map(AppealResponse::from).toList();
     }
 
+// 【答辩定位：补签】review：审批申诉——先用轻量投影 findAppealMetaById 取 sessionId/studentId/任课教师 id 并校验归属（避免提前加载实体进缓存）；
+// 同意时先锁考勤记录再锁申诉行（统一锁顺序防死锁）；非 PENDING 抛 409；目标状态只能是 PRESENT 或 LATE；记录为 LEAVE 时拒绝覆盖（409）；
+// 通过则 applyManualUpdate 更正考勤并 appeal.approve 记录 correctedStatus；驳回则 appeal.reject。时间统一截断到微秒。
     /**
      * 审批补签申诉：加行级写锁并重新读取最新状态后再写。
      * 同意时按与提交一致的顺序先锁考勤记录、再锁申诉行；其他审批/提交按同一锁顺序等待，
@@ -166,6 +177,7 @@ public class AppealService {
         return AppealResponse.from(appealRepository.save(appeal));
     }
 
+// 以下为私有辅助：isSessionEnded 判断场次是否已结束（非 ACTIVE 或已过结束时刻）；parseStatus 解析状态过滤参数；requireStudent/requireTeacher 校验用户存在与角色。
     private boolean isSessionEnded(AttendanceSession session) {
         if (session.getStatus() != SessionStatus.ACTIVE) {
             return true;

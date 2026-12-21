@@ -1,3 +1,6 @@
+// 文件作用：班级实体，对应 classrooms 表；记录班级名、6 位唯一邀请码、任课教师、创建时间、是否允许自由加入，并级联成员与场次。
+// 关联入口：ClassroomService（建班/入班/退班/查询/删除）、ClassroomManagementService（改名/重置邀请码/开关加入）；
+// ClassroomController 对外提供接口。
 package com.example.ble_attendance_backend.entity;
 
 import jakarta.persistence.CascadeType;
@@ -15,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+// 实体映射：code 唯一（8 位内），teacher 多对一指向 User；memberships/sessions 级联删除（orphanRemoval），删班级时一并清理。
 @Entity
 @Table(name = "classrooms")
 public class Classroom {
@@ -45,6 +49,7 @@ public class Classroom {
     @OneToMany(mappedBy = "classroom", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<AttendanceSession> sessions = new ArrayList<>();
 
+// 构造器：新建班级默认 joinOpen=true（允许凭邀请码加入）。
     protected Classroom() {
     }
 
@@ -56,6 +61,7 @@ public class Classroom {
         this.joinOpen = Boolean.TRUE;
     }
 
+// getter 组：isJoinOpen 把 null 视为允许加入，兼容旧数据。
     public Long getId() { return id; }
     public String getName() { return name; }
     public String getCode() { return code; }
@@ -65,6 +71,7 @@ public class Classroom {
     public boolean isJoinOpen() { return joinOpen == null || joinOpen; }
     public List<ClassroomMembership> getMemberships() { return memberships; }
 
+// 业务方法：rename 改名（trim）；updateCode 重置邀请码；setJoinOpen 切换是否允许加入。
     public void rename(String newName) {
         this.name = newName.trim();
     }

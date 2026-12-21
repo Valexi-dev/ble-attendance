@@ -1,3 +1,6 @@
+// 文件作用：补签申诉数据访问接口，提供按学生/班级/教师/场次查询申诉、存在性判断、审批加锁读取、轻量元数据投影与删班批量清理。
+// 关联入口：AppealService（提交/审批/列表）、ClassroomService（删班清理）。
+// 【答辩定位：补签】
 package com.example.ble_attendance_backend.repository;
 
 import com.example.ble_attendance_backend.entity.AppealStatus;
@@ -11,6 +14,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+// 派生查询组：按学生查申诉；按班级查申诉（可按状态过滤）；按教师查其班级申诉（可按状态过滤）；查某学生某场次申诉；判断是否已有某状态申诉（防重复提交）。
 public interface MakeupAppealRepository extends JpaRepository<MakeupAppeal, Long> {
     List<MakeupAppeal> findByStudentIdOrderByCreatedAtDesc(Long studentId);
     List<MakeupAppeal> findBySessionClassroomIdOrderByCreatedAtDesc(Long classroomId);
@@ -36,6 +40,7 @@ public interface MakeupAppealRepository extends JpaRepository<MakeupAppeal, Long
             + "where a.id = :appealId")
     List<Object[]> findAppealMetaById(@Param("appealId") Long appealId);
 
+// deleteByClassroomId：删班时批量删除该班场次关联的全部补签申诉。
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from MakeupAppeal a where a.session.id in "
             + "(select s.id from AttendanceSession s where s.classroom.id = :classroomId)")

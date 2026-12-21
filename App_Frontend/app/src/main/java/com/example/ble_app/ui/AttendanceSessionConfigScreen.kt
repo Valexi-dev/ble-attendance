@@ -1,3 +1,6 @@
+// 文件作用：教师发起签到配置页——选择日期、起止时间、签到模式（普通/数字口令/动态二维码）、提前签到分钟数、迟到阈值、是否允许补签。
+// 关联入口：MainActivity 中 Screen.AttendanceSessionConfig 渲染；提交调用 Repository.createAttendanceSession -> POST api/attendance/sessions。
+// 【答辩定位：发起签到】发起签到配置页。
 package com.example.ble_app.ui
 
 import android.app.DatePickerDialog
@@ -21,6 +24,8 @@ import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 import java.util.*
 
+// AttendanceSessionConfigScreen：进入时用当前时间初始化日期、开始时间与 45 分钟后的结束时间；
+// 模式为 CODE 时额外显示 4/6 位数字口令输入框；点击“开始签到”做本地校验后创建场次，成功回调 onSessionCreated。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceSessionConfigScreen(
@@ -44,6 +49,7 @@ fun AttendanceSessionConfigScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+// 初始化默认值：日期取今天，开始时间取当前 HH:mm，结束时间取当前时间加 45 分钟后的 HH:mm（只保留时分、日期不变；若跨天或开始>=结束，提交校验会拦截）。
     LaunchedEffect(Unit) {
         val y = calendar.get(Calendar.YEAR)
         val m = calendar.get(Calendar.MONTH) + 1
@@ -53,6 +59,7 @@ fun AttendanceSessionConfigScreen(
         val min = calendar.get(Calendar.MINUTE)
         startTime = String.format(Locale.US, "%02d:%02d", h, min)
         // 默认 45 分钟时长（跨小时也能正确进位）
+        // 说明：只保留加 45 分钟后的时:分，日期仍为今天，不支持跨天场次；若开始>=结束会在提交时被校验拦截。
         val endCal = calendar.clone() as Calendar
         endCal.add(Calendar.MINUTE, 45)
         endTime = String.format(Locale.US, "%02d:%02d", endCal.get(Calendar.HOUR_OF_DAY), endCal.get(Calendar.MINUTE))
@@ -80,6 +87,7 @@ fun AttendanceSessionConfigScreen(
         ) {
             Text(strings.configSession, style = MaterialTheme.typography.titleLarge)
 
+// 日期按钮：点击弹出系统 DatePickerDialog，选择后写回 YYYY-MM-DD 格式的 date。
             OutlinedButton(
                 onClick = {
                     val y = calendar.get(Calendar.YEAR)
@@ -92,6 +100,7 @@ fun AttendanceSessionConfigScreen(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("${strings.dateLabel}: $date") }
 
+// 开始/结束时间按钮：点击弹出系统 TimePickerDialog，选择后写回 HH:mm 格式。
             OutlinedButton(
                 onClick = {
                     val h = calendar.get(Calendar.HOUR_OF_DAY)
@@ -114,6 +123,7 @@ fun AttendanceSessionConfigScreen(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("${strings.endTimeLabel}: $endTime") }
 
+// 签到模式三选一：NORMAL 普通点名、CODE 数字口令、QR 动态二维码；选中项用实心 Button，其余用 OutlinedButton。
             Text(strings.checkInMode, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("NORMAL" to strings.modeNormal, "CODE" to strings.modeCode, "QR" to strings.modeQr)
@@ -130,6 +140,7 @@ fun AttendanceSessionConfigScreen(
                     }
             }
 
+// CODE 模式下的口令输入框：只保留数字且最多 6 位。
             if (mode == "CODE") {
                 OutlinedTextField(
                     value = code,
@@ -141,6 +152,7 @@ fun AttendanceSessionConfigScreen(
                 )
             }
 
+// 允许提前签到分钟数、迟到判定分钟数（数字输入最多 3 位）与是否允许补签开关。
             OutlinedTextField(
                 value = allowEarly,
                 onValueChange = { allowEarly = it.filter { c -> c.isDigit() }.take(3) },
@@ -168,6 +180,8 @@ fun AttendanceSessionConfigScreen(
             if (loading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             } else {
+// 【答辩定位：发起签到】开始签到按钮 onClick：校验开始时间早于结束时间、提前/迟到分钟数在 0..240、CODE 模式下手填口令须为 4 位或 6 位数字；
+// 通过后调 Repository.createAttendanceSession（teacherId 取当前登录教师），成功回调 onSessionCreated 返回班级详情；失败显示错误。
                 Button(
                     onClick = {
                         if (startTime >= endTime) {

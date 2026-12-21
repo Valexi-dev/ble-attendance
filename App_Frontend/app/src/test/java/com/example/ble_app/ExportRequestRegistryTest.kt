@@ -1,3 +1,5 @@
+// 文件作用：ExportRequestRegistry 与 ExportBroadcastProtocol 的本地单元测试——验证按 requestId 去重、完成结果重放、取消释放、空 id 忽略、并发准入与广播匹配。
+// 关联入口：被测对象 export/ExportModels.kt；对应 XlsxExportService 的请求准入与 XlsxExportResultReceiver 的结果过滤逻辑。
 package com.example.ble_app
 
 import com.example.ble_app.export.ExportAdmission
@@ -16,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class ExportRequestRegistryTest {
 
     @Test
+// 场景：同一 requestId 进行中重复提交 -> 第二次返回 Ignore，不重复启动；不同 id 可并行开始。
     fun duplicateInFlightRequestIsIgnored() {
         val registry = ExportRequestRegistry()
         assertEquals(ExportAdmission.Start, registry.admit("req-1"))
@@ -25,6 +28,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：请求完成后再次提交同一 id -> 返回 Replay 缓存结果，且 active 标记已释放。
     fun completedRequestReplaysResultWithoutRestartingWrite() {
         val registry = ExportRequestRegistry()
         assertEquals(ExportAdmission.Start, registry.admit("req-1"))
@@ -41,6 +45,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：失败结果同样会被缓存并重放，避免重复写文件。
     fun failedRequestAlsoReplaysRecordedOutcome() {
         val registry = ExportRequestRegistry()
         assertEquals(ExportAdmission.Start, registry.admit("req-fail"))
@@ -51,6 +56,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：取消/放弃请求后释放 active 槽位，同一 requestId 可重新 Start。
     fun abandonedRequestReleasesActiveSlotForRetry() {
         val registry = ExportRequestRegistry()
         assertEquals(ExportAdmission.Start, registry.admit("req-cancel"))
@@ -60,6 +66,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：空字符串或纯空白 requestId 一律 Ignore。
     fun blankRequestIdIsIgnored() {
         val registry = ExportRequestRegistry()
         assertEquals(ExportAdmission.Ignore, registry.admit(""))
@@ -68,6 +75,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：8 个线程用 CountDownLatch 同时抢同一 requestId -> 预期只有 1 个线程拿到 Start（验证 @Synchronized 原子性）。
     fun concurrentAdmissionStartsOnlyOnce() {
         val registry = ExportRequestRegistry()
         val threads = 8
@@ -93,6 +101,7 @@ class ExportRequestRegistryTest {
     }
 
     @Test
+// 场景：广播结果只匹配完全相同的非空 requestId；不同 id、null、空串均不匹配，防止串单。
     fun broadcastResultOnlyMatchesItsOwnRequestId() {
         assertTrue(ExportBroadcastProtocol.matches("req-1", "req-1"))
         assertFalse(ExportBroadcastProtocol.matches("req-1", "req-2"))

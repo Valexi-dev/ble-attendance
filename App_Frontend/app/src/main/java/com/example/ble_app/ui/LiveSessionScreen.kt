@@ -1,3 +1,5 @@
+// 文件作用：教师端实时看板页——轮询场次数据展示倒计时、签到进度、各状态人数、已签到/未签到名单、动态二维码与结束签到，并可手工更正状态、导出分享本场 Excel。
+// 关联入口：MainActivity 中 Screen.LiveSession 渲染（仅教师可进入）；数据来源 Repository.getLiveSession / getQrCode / stopAttendanceSession / updateAttendanceManually / downloadSessionExport。
 package com.example.ble_app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,6 +31,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+// 【答辩定位：实时看板】LiveSessionScreen：三类轮询协程——
+// 1) 场次数据：前台且未结束时每 3 秒拉一次实时看板；
+// 2) 本地倒计时：每秒把 localRemaining 减 1（基于服务端 remainingSeconds，避免本机时间误差）；
+// 3) 动态二维码：仅 QR 模式且场次 ACTIVE 时按服务端 refreshAfterSeconds 周期刷新 token，后台或结束即停止。
+// 另可展开学生条目手工改状态，底部复用 ExcelExportControls 导出/分享本场 Excel。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveSessionScreen(
@@ -51,6 +58,7 @@ fun LiveSessionScreen(
     var qrError by remember { mutableStateOf<String?>(null) }
     var qrSeconds by remember { mutableStateOf(15) }
 
+// refreshOnce：手动刷新一次实时看板数据（顶部刷新按钮/重试/结束签到后调用）。
     fun refreshOnce() {
         scope.launch {
             try {
@@ -64,6 +72,7 @@ fun LiveSessionScreen(
         }
     }
 
+// sessionEnded：status 为 INACTIVE 视为场次已结束，停止轮询与倒计时。
     val sessionEnded = live?.status == "INACTIVE"
     // 约 3 秒轮询：仅在前台且场次未结束时请求；切后台/锁屏停止，返回前台恢复，离开页面或结束自动取消
     LaunchedEffect(sessionId, isForeground, sessionEnded) {
@@ -82,6 +91,7 @@ fun LiveSessionScreen(
         }
     }
 
+// 本地倒计时：服务端每次返回 remainingSeconds 时重置，前台每秒递减到 0。
     var localRemaining by remember { mutableStateOf(0L) }
     LaunchedEffect(live?.remainingSeconds, live?.sessionId, isForeground, sessionEnded) {
         localRemaining = live?.remainingSeconds ?: 0L
@@ -92,6 +102,8 @@ fun LiveSessionScreen(
         }
     }
 
+// 动态二维码轮询：仅 checkInMode==QR 且 status==ACTIVE 且应用在前台时运行；
+// 每轮请求 Repository.getQrCode（GET .../qr）得到 payload 与 refreshAfterSeconds，每秒递减 qrSeconds 显示刷新倒计时；出错提示并 3 秒后重试；非激活状态清空二维码。
     val isQrActive = live?.checkInMode == "QR" && live?.status == "ACTIVE"
     LaunchedEffect(isQrActive, sessionId, isForeground) {
         if (!isQrActive || !isForeground) {
@@ -116,6 +128,7 @@ fun LiveSessionScreen(
         }
     }
 
+// 签到进度条：已签到人数 / 总人数，用 animateFloatAsState 平滑过渡。
     val checkedCount = live?.checkedIn?.size ?: 0
     val total = live?.totalMembers ?: 0
     val targetProgress = if (total > 0) checkedCount.toFloat() / total else 0f
@@ -140,6 +153,7 @@ fun LiveSessionScreen(
             modifier = Modifier.padding(padding).padding(16.dp).fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+// 加载中 / 首次加载失败两个占位项；之后是看板主卡片、二维码卡片、最新签到、名单切换、名单条目与导出区。
             if (loading && live == null) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -153,6 +167,8 @@ fun LiveSessionScreen(
                     TextButton(onClick = { refreshOnce() }) { Text(strings.retry) }
                 }
             }
+// 看板主卡片：场次日期时间、签到模式与场次状态、倒计时或已结束提示、签到进度条、各状态人数统计；
+// CODE 模式且未结束时显示数字口令；ACTIVE/SCHEDULED 状态显示红色“结束签到”按钮。
             live?.let { data ->
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
@@ -194,6 +210,7 @@ fun LiveSessionScreen(
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = MaterialTheme.colorScheme.primary)
                             }
+// 【答辩定位：发起签到】结束签到按钮 onClick：调 Repository.stopAttendanceSession（POST .../stop，body 带当前教师 id）-> 成功后 refreshOnce 刷新；失败显示 actionError。
                             if (data.status == "ACTIVE" || data.status == "SCHEDULED") {
                                 Button(
                                     onClick = {
@@ -226,6 +243,7 @@ fun LiveSessionScreen(
                     }
                 }
 
+// 动态二维码卡片：仅 QR 模式且 ACTIVE 时显示；用 QrCodeImage 绘制 qr.payload，显示刷新提示与剩余秒数，未取到时显示进度圈，出错显示 qrError。
                 if (data.checkInMode == "QR" && data.status == "ACTIVE") {
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
@@ -250,6 +268,7 @@ fun LiveSessionScreen(
                     }
                 }
 
+// 最新签到列表：显示最近签到学生的姓名、学号与首次签到时间（截取 T 后 8 位）。
                 item {
                     Text(strings.latestCheckIns, style = MaterialTheme.typography.titleMedium)
                     if (data.latestCheckIns.isEmpty()) {
@@ -268,6 +287,7 @@ fun LiveSessionScreen(
                     }
                 }
 
+// 已签到/未签到名单切换按钮：showChecked 控制下方展示哪一份名单。
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = { showChecked = true }, modifier = Modifier.weight(1f)) {
@@ -279,6 +299,8 @@ fun LiveSessionScreen(
                     }
                 }
 
+// 名单列表：为空显示提示；否则渲染 LiveEntryCard，点击展开可手工把该生状态改为 PRESENT/LATE/LEAVE/ABSENT，
+// onCorrect 调用 Repository.updateAttendanceManually 后收起并 refreshOnce 刷新。
                 val entries = if (showChecked) data.checkedIn else data.notCheckedIn
                 if (entries.isEmpty()) {
                     item {
@@ -309,6 +331,7 @@ fun LiveSessionScreen(
                     }
                 }
 
+// 【答辩定位：Excel保存】【答辩定位：Excel分享】导出区：ExcelExportControls 传入 loadFile = Repository.downloadSessionExport(sessionId)，同一份服务端字节可选择保存到手机或分享；错误显示在 exportError。
                 item {
                     HorizontalDivider()
                     Text(strings.exportSession, style = MaterialTheme.typography.titleMedium)
@@ -323,6 +346,7 @@ fun LiveSessionScreen(
     }
 }
 
+// LiveEntryCard：名单中的单个学生卡片；显示姓名、学号、邮箱与按状态着色的考勤状态（pending 时显示待定）；展开后显示四个手工更正状态按钮。
 @Composable
 private fun LiveEntryCard(
     entry: LiveStudentEntry,

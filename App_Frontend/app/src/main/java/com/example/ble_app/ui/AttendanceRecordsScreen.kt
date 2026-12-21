@@ -1,3 +1,6 @@
+// 文件作用：考勤记录页——展示某场次全部学生考勤状态，教师可手工把学生状态改为出勤/迟到/请假/缺勤。
+// 关联入口：MainActivity 中 Screen.AttendanceRecords 路由保留；数据来源 Repository.getAttendanceRecords 与 updateAttendanceManually。
+// 【答辩定位：实时看板】考勤明细页；【答辩定位：统计】手工更正考勤数据。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.layout.*
@@ -19,6 +22,7 @@ import com.example.ble_app.i18n.attendanceStatus
 import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
+// AttendanceRecordsScreen：进入或 sessionId 变化时 loadRecords 拉取记录；点击状态按钮调用 correctStatus 修改并刷新列表。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceRecordsScreen(
@@ -34,6 +38,7 @@ fun AttendanceRecordsScreen(
     var updatingStudentId by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
 
+// loadRecords：GET api/attendance/sessions/{sessionId}/records（仅教师可访问）。
     fun loadRecords() {
         loading = true
         error = null
@@ -48,6 +53,7 @@ fun AttendanceRecordsScreen(
         }
     }
 
+// correctStatus：防并发（updatingStudentId 非空直接返回）-> 调 Repository.updateAttendanceManually（PUT .../students/{studentId}）-> 成功后重新加载列表；失败写入 actionError。
     fun correctStatus(studentId: Int, status: String) {
         if (updatingStudentId != null) return
         updatingStudentId = studentId
@@ -64,6 +70,7 @@ fun AttendanceRecordsScreen(
         }
     }
 
+// 场次 id 变化时自动加载记录。
     LaunchedEffect(sessionId) { loadRecords() }
 
     Scaffold(
@@ -89,6 +96,7 @@ fun AttendanceRecordsScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
 
+// 列表状态：加载中 / 失败可重试 / 空记录 / 记录卡片列表。
             if (loading && records.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -101,6 +109,7 @@ fun AttendanceRecordsScreen(
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(records, key = { it.studentId }) { record ->
+// 学生记录卡片：姓名、学号邮箱、按状态着色的当前状态文案、首次签到时间；底部四个按钮用于教师手工更正状态。
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

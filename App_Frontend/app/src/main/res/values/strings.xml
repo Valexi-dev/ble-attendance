@@ -1,3 +1,4 @@
+<!-- 文件作用：应用名资源（桌面图标与任务栏显示“课堂考勤”）；界面内多语言文案在 i18n/Localization.kt 中维护。 -->
 <resources>
     <string name="app_name">课堂考勤</string>
 </resources>

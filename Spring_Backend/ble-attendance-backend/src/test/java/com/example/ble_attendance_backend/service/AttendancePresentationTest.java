@@ -1,3 +1,5 @@
+// 文件作用：考勤展示态与事务鉴权回归测试——验证未结束场次未签到展示为 PENDING 且不落库、学生历史附带 ended/allowMakeup 标记、实时看板与结束报告口径、手工更正仅任课教师可做且鉴权方法处于事务内。
+// 测试方式：直接构造 AttendanceService（Mockito 仓库 + 固定时钟 2026-12-13 22:27 北京时间），不启动 Spring、不连数据库。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +67,7 @@ class AttendancePresentationTest {
     private UserRepository userRepository;
     private AttendanceService service;
 
+// setUp：构造教师/其他教师/两名学生、班级、进行中场次（12-13 22:00-23:00）与已结束场次（12-12 已 stop）。
     @BeforeEach
     void setUp() {
         teacher = user(TEACHER_ID, "teacher1@gmail.com", Role.TEACHER, "Teacher");
@@ -109,6 +112,7 @@ class AttendancePresentationTest {
         return user;
     }
 
+// 场景：进行中场次考勤明细——未签到且未更正的记录响应为 PENDING；教师手工改为 ABSENT 的记录仍显示 ABSENT 且 manuallyAdjusted=true；断言实体状态不变且未调用 save。
     @Test
     void teacherRecordsShowPendingForOngoingUnsignedButRespectManualCorrectionAndNeverPersistPending() {
         AttendanceRecord unsigned = new AttendanceRecord(ongoing, student);
@@ -128,6 +132,7 @@ class AttendancePresentationTest {
         verify(recordRepository, never()).save(org.mockito.ArgumentMatchers.any(AttendanceRecord.class));
     }
 
+// 场景：学生考勤历史——进行中场次记录显示 PENDING 且 ended=false；已结束场次显示 ABSENT 且 ended=true、allowMakeup=true（供前端筛选可补签场次）；数据库状态仍为 ABSENT。
     @Test
     void studentHistoryShowsPendingForOngoingAndEndedFlagsForAppealFiltering() {
         AttendanceRecord ongoingAbsent = new AttendanceRecord(ongoing, student);
@@ -147,6 +152,8 @@ class AttendancePresentationTest {
         assertEquals(AttendanceStatus.ABSENT, ongoingAbsent.getStatus());
     }
 
+// 场景：实时看板——进行中场次未签到计入 pendingCount 且名单状态 PENDING/pending=true；
+// 结束场次报告——只按当场真实记录展示（totalMembers=1、presentCount=1、pending=absent=0、已签到 1 人、未签到为空），当前成员中无记录者不被虚构为缺勤。
     @Test
     void liveBoardOngoingUsesPendingAndEndedReportUsesSessionRecordsOnly() {
         AttendanceRecord unsigned = new AttendanceRecord(ongoing, student);
@@ -178,6 +185,8 @@ class AttendancePresentationTest {
         assertTrue(report.notCheckedIn().isEmpty());
     }
 
+// 场景：带操作人 id 的手工更正——其他教师/学生/匿名调用 requireSessionOwner 或 updateRecord 均抛 ForbiddenException 且不保存；
+// 任课教师调用成功写入 LEAVE 并记录 manuallyAdjusted/updatedBy；另通过反射断言 requireSessionOwner 与四参 updateRecord 带 @Transactional（open-in-view=false 下懒加载鉴权安全）。
     @Test
     void manualUpdateAuthorizesOwnerInsideTransactionalServiceAndRejectsOthers() throws Exception {
         AttendanceRecord record = new AttendanceRecord(ongoing, student);

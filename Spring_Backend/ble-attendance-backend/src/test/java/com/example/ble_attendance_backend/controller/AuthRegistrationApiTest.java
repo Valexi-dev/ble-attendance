@@ -37,6 +37,8 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
  * <p>用真实的 AuthController + UserService + Bean Validation + MockMvc，Repository 用 Mockito 的内存实现，
  * 因此 201/400/404/409 的判定与邮箱规范化、跨角色去重都走真实代码路径。</p>
  */
+// 文件作用：注册/登录接口回归测试——覆盖邮箱规范化与跨角色去重、邮箱/密码/角色校验边界、密码原样保存、登录 404/400 分支。
+// 测试方式：真实 AuthController + UserService + Bean Validation + RestExceptionHandler，UserRepository 用 Mockito 内存列表模拟，不连数据库。
 class AuthRegistrationApiTest {
 
     private static final String REGISTER_URL = "/api/auth/register";
@@ -49,6 +51,7 @@ class AuthRegistrationApiTest {
     private UserRepository userRepository;
     private MockMvc mockMvc;
 
+// setUp：用内存 storedUsers 模拟邮箱忽略大小写查询与自增 id 保存；注册 LocalValidatorFactoryBean 启用 DTO 校验注解。
     @BeforeEach
     void setUp() {
         storedUsers.clear();
@@ -76,6 +79,7 @@ class AuthRegistrationApiTest {
                 .build();
     }
 
+// 场景：教师用 QQ 邮箱注册（带前后空格与大小写）-> 201，邮箱被 trim+小写化，id=1，角色 TEACHER；随后用大写邮箱登录成功。
     @Test
     void teacherRegistersWithPersonalMailboxAndCanLogin() throws Exception {
         register("  Wang.Teacher@qq.com  ", PASSWORD, "TEACHER")
@@ -91,6 +95,7 @@ class AuthRegistrationApiTest {
                 .andExpect(jsonPath("$.role").value("TEACHER"));
     }
 
+// 场景：学生用学校多级域名邮箱注册 -> 201；登录邮箱带空格也能成功。
     @Test
     void studentRegistersWithCustomDomainMailboxAndCanLogin() throws Exception {
         register("li.lei@school.edu.cn", PASSWORD, "STUDENT")
@@ -103,6 +108,7 @@ class AuthRegistrationApiTest {
                 .andExpect(jsonPath("$.role").value("STUDENT"));
     }
 
+// 场景：跨角色重复邮箱（大小写+空格不同）-> 409 且 message 固定；断言未新增用户、只调用一次 save。
     @Test
     void duplicateEmailIsRejectedAcrossRolesIgnoringCaseAndSpaces() throws Exception {
         register("shared@163.com", PASSWORD, "TEACHER").andExpect(status().isCreated());
@@ -118,6 +124,7 @@ class AuthRegistrationApiTest {
         verify(userRepository, times(1)).save(any(User.class));
     }
 
+// 场景：同角色重复邮箱 -> 409，用户数仍为 1。
     @Test
     void duplicateEmailInsideSameRoleIsRejected() throws Exception {
         register("member@qq.com", PASSWORD, "STUDENT").andExpect(status().isCreated());
@@ -127,6 +134,7 @@ class AuthRegistrationApiTest {
         assertEquals(1, storedUsers.size());
     }
 
+// 场景：非法邮箱格式（空、缺 @、缺域名、含空格等）-> 400 且 fieldErrors.email 存在，不写库。
     @Test
     void rejectsInvalidEmailFormatsWithoutWritingData() throws Exception {
         for (String email : List.of("", "no-at-sign", "user@", "@example.com", "user name@example.com")) {
@@ -140,6 +148,7 @@ class AuthRegistrationApiTest {
         verify(userRepository, never()).save(any(User.class));
     }
 
+// 场景：密码边界（空、7 位、纯空格、121 位）-> 400 且 fieldErrors.password 存在，不写库。
     @Test
     void rejectsPasswordOutsideAllowedRangeOrBlank() throws Exception {
         for (String password : List.of("", "short", "1234567", "        ", "x".repeat(121))) {
@@ -151,6 +160,7 @@ class AuthRegistrationApiTest {
         assertTrue(storedUsers.isEmpty());
     }
 
+// 场景：缺少 role 字段 -> 400 且 fieldErrors.role 存在。
     @Test
     void rejectsMissingRole() throws Exception {
         mockMvc.perform(post(REGISTER_URL)
@@ -162,6 +172,7 @@ class AuthRegistrationApiTest {
         assertTrue(storedUsers.isEmpty());
     }
 
+// 场景：role 显式 null -> 400，不写库。
     @Test
     void rejectsNullRole() throws Exception {
         mockMvc.perform(post(REGISTER_URL)
@@ -174,6 +185,7 @@ class AuthRegistrationApiTest {
         verify(userRepository, never()).save(any(User.class));
     }
 
+// 场景：role 传非法值（未知字符串、小写、空串、数字序号、布尔、数组）-> 全部 400 而非 500（防止 Jackson 把数字当枚举序号）。
     @Test
     void rejectsRoleValuesOtherThanTeacherOrStudentString() throws Exception {
         // JSON 里数字默认会被 Jackson 3 当成枚举序号（0 -> TEACHER），必须一并拒绝且返回 400 而不是 500
@@ -189,6 +201,7 @@ class AuthRegistrationApiTest {
         verify(userRepository, never()).save(any(User.class));
     }
 
+// 场景：邮箱域名后缀非法（无点、末段仅 1 位、空标签、连续点等）-> 400 且 fieldErrors.email 存在。
     @Test
     void rejectsEmailWithoutUsableDomainSuffix() throws Exception {
         // 与安卓端规则一致：每个域名标签非空，最后一段不含点号且至少 2 个字符
@@ -204,6 +217,7 @@ class AuthRegistrationApiTest {
         verify(userRepository, never()).save(any(User.class));
     }
 
+// 场景：常见合法邮箱（含 + 标签与多级域名）-> 全部 201，共 5 个用户。
     @Test
     void acceptsCommonMailboxesIncludingMultiLevelDomains() throws Exception {
         for (String email : List.of("student01@qq.com", "user@163.com", "a_b+tag@mail.example.com",
@@ -214,6 +228,7 @@ class AuthRegistrationApiTest {
         assertEquals(5, storedUsers.size());
     }
 
+// 场景：密码含前后空格与内部空格 -> 原样保存不做 trim；正确密码可登录，大小写不同的密码 400。
     @Test
     void keepsPasswordExactlyAsSubmitted() throws Exception {
         String password = " Pa55 word! ";
@@ -225,6 +240,7 @@ class AuthRegistrationApiTest {
         login("keep@163.com", "pa55 word! ").andExpect(status().isBadRequest());
     }
 
+// 场景：登录失败分支——不存在账号 404 "Account does not exist"；密码错误 400 "Invalid credentials"。
     @Test
     void loginFailsForUnknownAccountAndWrongPassword() throws Exception {
         login("ghost@example.com", PASSWORD)
@@ -238,6 +254,7 @@ class AuthRegistrationApiTest {
                 .andExpect(jsonPath("$.message").value("Invalid credentials"));
     }
 
+// 测试辅助：register/login 通过 MockMvc 发送 JSON 请求；body 按 role 是否为 null 决定是否拼接 role 字段。
     private ResultActions register(String email, String password, String role) throws Exception {
         return mockMvc.perform(post(REGISTER_URL)
                 .contentType(MediaType.APPLICATION_JSON)

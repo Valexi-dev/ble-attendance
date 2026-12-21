@@ -1,3 +1,6 @@
+// 文件作用：班级成员管理页（教师端）——按关键词搜索成员、查看某成员考勤历史、确认后移除成员。
+// 关联入口：MainActivity 中 Screen.Members 渲染；数据来源 Repository.getMembers / getMemberAttendance / removeMember。
+// 【答辩定位：班级成员】班级成员管理页（教师端）。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.layout.*
@@ -21,6 +24,8 @@ import com.example.ble_app.i18n.attendanceStatus
 import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
+// MembersScreen：搜索框内容变化或 reloadToken 变化都会重新拉取成员列表；
+// 点击“成员考勤”打开历史弹窗并加载该生记录；点击“移除成员”弹出确认对话框，确认后调用移除接口并刷新列表。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
@@ -39,6 +44,7 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
     var historyError by remember { mutableStateOf<String?>(null) }
     var reloadToken by remember { mutableStateOf(0) }
 
+// 【答辩定位：班级成员】load：调用 Repository.getMembers(classId, search)（GET api/classrooms/{id}/members?search=）刷新成员列表。
     fun load() {
         loading = true
         error = null
@@ -53,8 +59,10 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
         }
     }
 
+// reloadToken 用于移除成功后强制刷新；search 变化时实时按关键词查询。
     LaunchedEffect(reloadToken, search) { load() }
 
+// selectedMember 变化时拉取该成员的考勤历史（GET api/classrooms/{classId}/members/{studentId}/attendance）。
     LaunchedEffect(selectedMember?.studentId) {
         val member = selectedMember ?: return@LaunchedEffect
         historyLoading = true
@@ -96,6 +104,7 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
                 Text(it, color = MaterialTheme.colorScheme.error)
             }
             Spacer(modifier = Modifier.height(12.dp))
+// 列表状态：加载中 / 加载失败可重试 / 空列表（区分无成员与搜索无结果）/ 成员卡片列表。
             when {
                 loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -107,6 +116,7 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
                 members.isEmpty() -> Text(if (search.isBlank()) strings.noMembers else strings.noResults)
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(members, key = { it.studentId }) { member ->
+// 成员卡片：头像、展示名、学号与邮箱、专业；按钮行包含“成员考勤”和红色“移除成员”。
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +159,8 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
         }
     }
 
+// 移除确认弹窗：确认后调 Repository.removeMember(classId, studentId)（DELETE api/classrooms/{id}/members/{studentId}），
+// 成功关闭弹窗并 reloadToken++ 刷新列表；失败把错误写入 actionError。
     pendingRemove?.let { member ->
         AlertDialog(
             onDismissRequest = { if (!removing) pendingRemove = null },
@@ -184,6 +196,7 @@ fun MembersScreen(classroom: Classroom, onBack: () -> Unit) {
         )
     }
 
+// 成员考勤历史弹窗：按 historyLoading / historyError / 空 / 记录列表展示日期、时间段与本地化考勤状态。
     selectedMember?.let { member ->
         AlertDialog(
             onDismissRequest = { selectedMember = null },

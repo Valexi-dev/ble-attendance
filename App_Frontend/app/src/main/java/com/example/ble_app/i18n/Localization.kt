@@ -1,3 +1,5 @@
+// 文件作用：应用内国际化（中/英）文案系统——语言状态管理、CompositionLocal 注入、字符串模板填充、三组文案接口与中英文实现、状态/角色/类型枚举到文案的映射。
+// 关联入口：MainActivity.onCreate 调用 LanguageManager.init，并用 LocalStrings provides stringsFor(language) 注入全部 Compose 页面；Repository 用 LanguageManager.strings() 取非界面文案。
 package com.example.ble_app.i18n
 
 import android.content.Context
@@ -5,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+// AppLanguage：支持的语言枚举；tag 用于写入 SharedPreferences。
 enum class AppLanguage(val tag: String) {
     CHINESE("zh"),
     ENGLISH("en")
@@ -20,12 +23,14 @@ object LanguageManager {
     private val _language = MutableStateFlow(AppLanguage.CHINESE)
     val language: StateFlow<AppLanguage> = _language
 
+// init：应用启动时从 SharedPreferences 读取已保存语言；未保存或非 en 一律回退中文。
     fun init(context: Context) {
         val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LANGUAGE, null)
         _language.value = if (saved == AppLanguage.ENGLISH.tag) AppLanguage.ENGLISH else AppLanguage.CHINESE
     }
 
+// setLanguage：更新 StateFlow 触发界面重组，同时持久化到 SharedPreferences。
     fun setLanguage(context: Context, language: AppLanguage) {
         _language.value = language
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -39,12 +44,15 @@ object LanguageManager {
 }
 
 /** 供 UI 读取文案，语言切换后自动重组 */
+// LocalStrings：Compose 静态 CompositionLocal，默认中文；MainActivity 根据当前语言提供对应 AppStrings。
 val LocalStrings = staticCompositionLocalOf { stringsFor(AppLanguage.CHINESE) }
 
+// stringsFor：按语言返回中/英文文案单例。
 fun stringsFor(language: AppLanguage): AppStrings =
     if (language == AppLanguage.ENGLISH) EnglishStrings else ChineseStrings
 
 /** 用 {0}、{1} 占位符填充参数 */
+// String.fill：把文案中的 {0}、{1} 等占位符替换为参数；供带动态值的提示使用。
 fun String.fill(vararg args: Any?): String {
     var result = this
     args.forEachIndexed { index, arg -> result = result.replace("{$index}", arg.toString()) }
@@ -55,6 +63,7 @@ fun String.fill(vararg args: Any?): String {
  * 界面文案表。新增文案时同时补充中文和英文两个实例。
  */
 // Localized string group 1 (keeps constructor and copy method signatures below JVM limits)
+// StringsGroup1：第一组文案键（首页/登录/注册/班级/签到/成员基础等），拆成多个接口是为了规避 JVM 方法签名数量上限。
 interface StringsGroup1 {
     val appTitle: String
     val teacherMode: String
@@ -149,6 +158,7 @@ interface StringsGroup1 {
 }
 
 // Localized string group 2 (keeps constructor and copy method signatures below JVM limits)
+// StringsGroup2：第二组文案键（场次配置/考勤/错误提示/个人资料/成员管理/统计等）。
 interface StringsGroup2 {
     val verifyCode: String
     val classroomFound: String
@@ -243,6 +253,7 @@ interface StringsGroup2 {
 }
 
 // Localized string group 3 (keeps constructor and copy method signatures below JVM limits)
+// StringsGroup3：第三组文案键（签到阻断/签到模式/动态二维码/实时看板/Excel 导出/请假/补签/随机点名/校验提示等）。
 interface StringsGroup3 {
     val checkInBlockedLeave: String
     val checkInBlockedAdjusted: String
@@ -333,12 +344,14 @@ interface StringsGroup3 {
     val oldPasswordIncorrect: String
 }
 
+// AppStrings：通过 Kotlin 接口委托把三组文案合并成一个统一对象，页面里用 strings.xxx 即可访问全部文案。
 class AppStrings(
     group1: StringsGroup1,
     group2: StringsGroup2,
     group3: StringsGroup3
 ) : StringsGroup1 by group1, StringsGroup2 by group2, StringsGroup3 by group3
 
+// StringsGroup1Impl：第一组文案的 data class 实现（仅声明字段，具体值由下方中文/英文实例传入）。
 data class StringsGroup1Impl(
     override val appTitle: String,
     override val teacherMode: String,
@@ -432,6 +445,7 @@ data class StringsGroup1Impl(
     override val invalidCode: String,
 ) : StringsGroup1
 
+// StringsGroup2Impl：第二组文案的 data class 实现。
 data class StringsGroup2Impl(
     override val verifyCode: String,
     override val classroomFound: String,
@@ -525,6 +539,7 @@ data class StringsGroup2Impl(
     override val calendar: String,
 ) : StringsGroup2
 
+// StringsGroup3Impl：第三组文案的 data class 实现。
 data class StringsGroup3Impl(
     override val checkInBlockedLeave: String,
     override val checkInBlockedAdjusted: String,
@@ -615,6 +630,7 @@ data class StringsGroup3Impl(
     override val oldPasswordIncorrect: String,
 ) : StringsGroup3
 
+// ChineseGroup1：第一组文案的中文取值；含 {0} 等占位符的文案由调用处 fill 填充。
 private val ChineseGroup1 = StringsGroup1Impl(
     appTitle = "课堂考勤系统",
     teacherMode = "教师模式",
@@ -708,6 +724,7 @@ private val ChineseGroup1 = StringsGroup1Impl(
     invalidCode = "班级码无效或网络异常。",
 )
 
+// ChineseGroup2：第二组文案的中文取值。
 private val ChineseGroup2 = StringsGroup2Impl(
     verifyCode = "验证班级码",
     classroomFound = "已找到班级！",
@@ -801,6 +818,7 @@ private val ChineseGroup2 = StringsGroup2Impl(
     calendar = "考勤月历",
 )
 
+// ChineseGroup3：第三组文案的中文取值。
 private val ChineseGroup3 = StringsGroup3Impl(
     checkInBlockedLeave = "已批准请假，签到不会覆盖请假状态，请联系教师",
     checkInBlockedAdjusted = "教师已手工更正该记录，本次签到不会改变状态",
@@ -891,8 +909,10 @@ private val ChineseGroup3 = StringsGroup3Impl(
     oldPasswordIncorrect = "旧密码不正确。",
 )
 
+// ChineseStrings：中文文案总对象（默认语言）。
 private val ChineseStrings = AppStrings(ChineseGroup1, ChineseGroup2, ChineseGroup3)
 
+// EnglishGroup1：第一组文案的英文取值。
 private val EnglishGroup1 = StringsGroup1Impl(
     appTitle = "Classroom Attendance",
     teacherMode = "Teacher Mode",
@@ -986,6 +1006,7 @@ private val EnglishGroup1 = StringsGroup1Impl(
     invalidCode = "Invalid classroom code or connection error.",
 )
 
+// EnglishGroup2：第二组文案的英文取值。
 private val EnglishGroup2 = StringsGroup2Impl(
     verifyCode = "Verify Code",
     classroomFound = "Classroom Found!",
@@ -1079,6 +1100,7 @@ private val EnglishGroup2 = StringsGroup2Impl(
     calendar = "Attendance Calendar",
 )
 
+// EnglishGroup3：第三组文案的英文取值。
 private val EnglishGroup3 = StringsGroup3Impl(
     checkInBlockedLeave = "Approved leave cannot be overwritten by check-in. Please contact your teacher.",
     checkInBlockedAdjusted = "Attendance has been adjusted by the teacher; this check-in will not change it.",
@@ -1169,11 +1191,13 @@ private val EnglishGroup3 = StringsGroup3Impl(
     oldPasswordIncorrect = "Old password is incorrect.",
 )
 
+// EnglishStrings：英文文案总对象。
 private val EnglishStrings = AppStrings(EnglishGroup1, EnglishGroup2, EnglishGroup3)
 
 
 
 /** 角色名本地化 */
+// 以下扩展函数把后端返回的角色/考勤状态/请假状态/签到模式/请假类型/场次状态码转换成当前语言的展示文案；未知值回退为原始字符串或通用文案。
 fun AppStrings.roleName(role: String): String =
     if (role == "TEACHER") roleTeacher else roleStudent
 

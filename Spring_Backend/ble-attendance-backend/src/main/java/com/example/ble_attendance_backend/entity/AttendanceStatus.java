@@ -1,3 +1,5 @@
+// 文件作用：考勤状态枚举：PRESENT 出勤、ABSENT 缺勤、LATE 迟到、LEAVE 请假、PENDING 待签到（仅响应展示，不入库）。
+// 关联入口：AttendanceRecord.status / LeaveRequest 审批覆盖 / MakeupAppeal 状态 / 统计与导出。
 package com.example.ble_attendance_backend.entity;
 
 public enum AttendanceStatus {

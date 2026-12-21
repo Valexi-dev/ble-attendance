@@ -1,3 +1,5 @@
+# 文件作用：后端容器编排（仅 api 服务）：从当前目录 Dockerfile 构建，异常退出自动重启，宿主机网络直连本机 MySQL，限制内存 512MB。
+# 环境变量由部署时的 .env/环境提供（DB_HOST/DB_PORT/MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD），并开启 Hibernate 自动更新表结构。
 services:
   api:
     build: .

@@ -1,3 +1,5 @@
+// 文件作用：考勤 Excel 导出业务层——用 JDK 自带 ZIP + 手写 OOXML 生成真正的 .xlsx（不依赖 Apache POI），支持单场次明细与班级区间汇总两种导出。
+// 关联入口：ClassroomController 的班级导出与 AttendanceController 的场次导出；服务端只返回同一份 xlsx 字节，Android 端下载后由 QrUtils.ExcelExportControls 的保存或分享按钮决定去向。
 package com.example.ble_attendance_backend.service;
 
 import com.example.ble_attendance_backend.entity.AttendanceRecord;
@@ -36,6 +38,8 @@ import java.util.zip.ZipOutputStream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+// 实现说明：标准库 ZipOutputStream 打包 [Content_Types].xml、_rels/.rels、xl/workbook.xml、xl/styles.xml、xl/worksheets/sheet1.xml 等部件；单元格使用 inlineStr 避免共享字符串表。
+// 【答辩定位：Excel保存】【答辩定位：Excel分享】服务端只返回同一份 xlsx 字节，保存到手机或分享由手机端按钮决定。
 /** 使用标准库 ZIP + OOXML 生成真正的 .xlsx，不依赖 Apache POI。 */
 @Service
 public class ExcelExportService {
@@ -60,9 +64,13 @@ public class ExcelExportService {
         this.clock = clock;
     }
 
+// ExcelFile：导出结果（建议文件名 + xlsx 字节内容），由 Controller 写入 HTTP 响应流。
     public record ExcelFile(String filename, byte[] content) {
     }
 
+// exportSession：单场次考勤明细导出——校验场次存在且操作人为任课教师；
+// 列：姓名、学号/工号、邮箱、状态、首次签到时间、更正时间、处理人ID；未结束场次未签到记录显示“待签到”；
+// 文件名 attendance-session-<sessionId>.xlsx，工作表名“考勤记录”。
     @Transactional(readOnly = true)
     public ExcelFile exportSession(Long sessionId, Long teacherId) {
         AttendanceSession session = sessionRepository.findById(sessionId)
@@ -95,6 +103,10 @@ public class ExcelExportService {
         return new ExcelFile("attendance-session-" + sessionId + ".xlsx", content);
     }
 
+// exportClassSummary：班级区间汇总导出——校验班级存在且操作人为任课教师；from/to 默认最近 30 天，ChronoUnit.DAYS.between(from, to) 超过 366（日期差上限）抛 400；
+// 列：姓名、学号/工号、邮箱、当前在班 + 每个场次一列（日期 时间 (模式)）+ 到课率；
+// 行集合 = 当前成员 ∪ 所选场次中有记录的学生（保留已退班学生历史）；
+// 文件名 attendance-class-<classId>-<from>_<to>.xlsx，工作表名“班级汇总”。
     @Transactional(readOnly = true)
     public ExcelFile exportClassSummary(Long classId, Long teacherId, String fromParam, String toParam) {
         Classroom classroom = classroomRepository.findById(classId)
@@ -112,12 +124,14 @@ public class ExcelExportService {
                 .findByClassroomIdAndDateBetweenOrderByDateAscStartTimeAsc(classId, from, to);
         List<ClassroomMembership> members = membershipRepository.findByClassroomIdOrderByJoinedAtAsc(classId);
         LocalDateTime now = LocalDateTime.now(clock);
+// 选取日期区间内的场次（按日期/开始时间升序），同时建立 sessionId -> 场次映射。
         List<Long> selectedSessionIds = new ArrayList<>();
         Map<Long, AttendanceSession> sessionById = new HashMap<>();
         for (AttendanceSession session : sessions) {
             selectedSessionIds.add(session.getId());
             sessionById.put(session.getId(), session);
         }
+// 读取班级全部考勤记录，仅保留所选场次的记录，键为 "sessionId:studentId"。
         Map<String, AttendanceRecord> recordMap = new HashMap<>();
         List<AttendanceRecord> allRecords = recordRepository.findBySessionClassroomId(classId);
         if (allRecords != null) {
@@ -145,6 +159,7 @@ public class ExcelExportService {
                 }
             }
         }
+// 构造表头：基础四列 + 每场次一列（含签到模式中文标签）+ 到课率。
         List<String> header = new ArrayList<>();
         header.add("姓名");
         header.add("学号/工号");
@@ -157,6 +172,7 @@ public class ExcelExportService {
         header.add("到课率");
         List<List<String>> rows = new ArrayList<>();
         rows.add(header);
+// 逐学生生成行：每场次单元格按“缺记录/未结束待定/实际状态”输出；只对已结束场次计入到课率分子分母。
         for (User student : students.values()) {
             boolean currentMember = currentMemberIds.contains(student.getId());
             List<String> row = new ArrayList<>();
@@ -168,6 +184,7 @@ public class ExcelExportService {
             for (AttendanceSession session : sessions) {
                 boolean ended = AttendanceService.isEnded(session, now);
                 AttendanceRecord record = recordMap.get(key(session.getId(), student.getId()));
+// 缺记录处理：已结束场次显示“未在班”（不虚构缺勤）；未结束且当前在班成员显示“待签到”。
                 if (record == null) {
                     // 缺记录不虚构缺勤：已结束缺记录为未在班/未参与；进行中当前成员可显示待签到
                     row.add(!ended && currentMember ? "待签到" : "未在班");
@@ -188,6 +205,7 @@ public class ExcelExportService {
                     }
                 }
             }
+// 到课率列：无已结束记录显示“—”，否则保留两位小数百分比（Locale.ROOT 避免地区小数逗号）。
             int denominator = present + late + leave + absent;
             row.add(denominator == 0 ? "—" : String.format(Locale.ROOT, "%.2f%%", (present + late) * 100.0 / denominator));
             rows.add(row);
@@ -196,6 +214,7 @@ public class ExcelExportService {
         return new ExcelFile("attendance-class-" + classId + "-" + from + "_" + to + ".xlsx", content);
     }
 
+// modeLabel：签到模式中文标签（口令/二维码/普通），null 视为 NORMAL。
     private String modeLabel(AttendanceSession session) {
         return switch (session.getCheckInMode() == null
                 ? com.example.ble_attendance_backend.entity.CheckInMode.NORMAL : session.getCheckInMode()) {
@@ -205,6 +224,7 @@ public class ExcelExportService {
         };
     }
 
+// statusLabel：考勤状态中文标签（出勤/迟到/请假/待签到/缺勤）。
     private String statusLabel(AttendanceStatus status) {
         if (status == null) {
             return "待签到";
@@ -218,6 +238,7 @@ public class ExcelExportService {
         };
     }
 
+// formatInstant：把 Instant 按业务时钟时区转为 ISO 本地日期时间字符串；null 返回空串。
     private String formatInstant(Instant instant) {
         if (instant == null) {
             return "";
@@ -225,6 +246,7 @@ public class ExcelExportService {
         return LocalDateTime.ofInstant(instant, clock.getZone()).format(DATE_TIME);
     }
 
+// parseDate：空值返回默认日期；格式非法抛 400。
     private LocalDate parseDate(String value, LocalDate fallback) {
         if (value == null || value.isBlank()) {
             return fallback;
@@ -236,6 +258,7 @@ public class ExcelExportService {
         }
     }
 
+// requireOwner：校验操作人存在、角色 TEACHER 且为班级任课教师，否则 404/403。
     private void requireOwner(Classroom classroom, Long teacherId) {
         User user = userRepository.findById(teacherId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + teacherId));
@@ -244,6 +267,7 @@ public class ExcelExportService {
         }
     }
 
+// key/safe：考勤记录复合键与 null 转空串辅助方法。
     private String key(Long sessionId, Long studentId) {
         return sessionId + ":" + studentId;
     }
@@ -252,6 +276,7 @@ public class ExcelExportService {
         return value == null ? "" : value;
     }
 
+// buildWorkbook：组装 OOXML 压缩包各部件并返回字节数组；IO 异常包装为 IllegalStateException。
     byte[] buildWorkbook(String sheetName, String title, List<List<String>> rows) {
         try {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -269,12 +294,15 @@ public class ExcelExportService {
         }
     }
 
+// write：向 ZIP 写入一个 UTF-8 文本条目。
     private void write(ZipOutputStream zip, String name, String content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content.getBytes(StandardCharsets.UTF_8));
         zip.closeEntry();
     }
 
+// 以下为 OOXML 各部件 XML 字符串生成方法：contentTypes（部件类型声明）、rootRels（根关系指向 workbook）、
+// workbook（工作表名转义并截断到 Excel 上限 31 字符）、workbookRels（工作表与样式关系）、styles（最小样式表）、worksheet（逐行逐列输出 inlineStr 单元格）。
     private String contentTypes() {
         return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                 + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -343,6 +371,7 @@ public class ExcelExportService {
         return xml.toString();
     }
 
+// columnName：列下标转 Excel 列名（0->A，25->Z，26->AA），用于单元格引用 r 属性。
     private String columnName(int index) {
         StringBuilder name = new StringBuilder();
         int current = index;

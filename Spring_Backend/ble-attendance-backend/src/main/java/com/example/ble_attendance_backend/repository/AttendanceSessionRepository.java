@@ -1,3 +1,5 @@
+// 文件作用：签到场次数据访问接口，提供按班级/日期查询、签到候选场次加锁读取、结束签到加锁读取与删班批量清理。
+// 关联入口：AttendanceService（创建/列表/签到/结束/看板）、AnalyticsService（统计）、ClassroomService（删班清理）。
 package com.example.ble_attendance_backend.repository;
 
 import com.example.ble_attendance_backend.entity.AttendanceSession;
@@ -12,6 +14,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+// 派生查询组：按班级查全部场次（日期时间倒序）；按日期区间查场次（升序）；查某班某天场次（id 倒序）。
 public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, Long> {
     List<AttendanceSession> findByClassroomIdOrderByDateDescStartTimeDesc(Long classroomId);
     List<AttendanceSession> findByClassroomIdAndDateBetweenOrderByDateAscStartTimeAsc(Long classroomId,
@@ -38,6 +41,7 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     Optional<AttendanceSession> findByIdForUpdate(@Param("sessionId") Long sessionId);
 
     /** 删除班级时批量清理该班全部签到场次（考勤记录须先由业务层删除）。 */
+// deleteByClassroomId：删班时批量删除该班全部场次（调用前需先删除考勤记录、申诉、二维码令牌等子表数据）。
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from AttendanceSession s where s.classroom.id = :classroomId")
     int deleteByClassroomId(@Param("classroomId") Long classroomId);

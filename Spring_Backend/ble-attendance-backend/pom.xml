@@ -3,6 +3,7 @@
 	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
 	<parent>
+<!-- 文件作用：后端 Maven 构建描述：继承 Spring Boot 4.1.1 父工程，Java 21，打包可执行 jar。 -->
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
 		<version>4.1.1</version>
@@ -29,6 +30,7 @@
 	<properties>
 		<java.version>21</java.version>
 	</properties>
+<!-- 依赖：Spring Data JPA（MySQL 持久化）、Validation（DTO 校验）、Spring WebMVC（REST 接口）、MySQL 驱动、DevTools 以及各模块测试 starter。 -->
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -71,6 +73,7 @@
 		</dependency>
 	</dependencies>
 
+<!-- 构建插件：spring-boot-maven-plugin 生成可直接 java -jar 运行的可执行 jar（Dockerfile 使用 target/*.jar）。 -->
 	<build>
 		<plugins>
 			<plugin>
