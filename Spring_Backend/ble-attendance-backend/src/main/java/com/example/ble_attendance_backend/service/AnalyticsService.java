@@ -1,3 +1,6 @@
+// 文件作用：考勤统计业务层——教师端班级统计（总览/环形图/趋势/排行/缺勤预警）与学生端个人统计（总览/环形图/月历）。
+// 关联入口：ClassroomController 的 /stats 与 /attendance/me/stats 接口；数据来自场次、考勤记录与成员关系表。
+// 【答辩定位：统计】教师班级统计与学生个人统计业务层。
 package com.example.ble_attendance_backend.service;
 
 import com.example.ble_attendance_backend.dto.AnalyticsDtos.AbsenceWarning;
@@ -50,8 +53,10 @@ import org.springframework.transaction.annotation.Transactional;
  * 不计入分母，也绝不落库。历史统计、排行、预警、月历均以“当场记录”为准：
  * 缺记录不虚构缺勤，已退班学生仍保留其历史记录，当前成员数单独按当前成员关系统计。</p>
  */
+// @Service：统计口径见类注释；注入各仓库与业务时钟 Clock，所有查询在只读事务内执行。
 @Service
 public class AnalyticsService {
+// RATE_BASIS：返回给前端的到课率口径说明文案（前端直接展示）。
     public static final String RATE_BASIS = "到课率=(出勤+迟到)/(出勤+迟到+请假+缺勤)，仅统计已结束场次；进行中未签到记为待签到";
     private final ClassroomRepository classroomRepository;
     private final ClassroomMembershipRepository membershipRepository;
@@ -60,6 +65,7 @@ public class AnalyticsService {
     private final UserRepository userRepository;
     private final Clock clock;
 
+// 构造函数：注入仓库与 Clock（AttendanceClockConfig 提供）。
     public AnalyticsService(ClassroomRepository classroomRepository,
                             ClassroomMembershipRepository membershipRepository,
                             AttendanceSessionRepository sessionRepository,
@@ -73,6 +79,10 @@ public class AnalyticsService {
         this.clock = clock;
     }
 
+// 【答辩定位：统计】teacherStats：仅任课教师可调用。
+// 参数：from/to 为 yyyy-MM-dd，to 默认今天、from 默认 to 往前 29 天；from 晚于 to 或 ChronoUnit.DAYS.between(from, to) 超过 366（两端日期差大于 366 天，不是含首尾共 366 天）抛 400。
+// 计算：按日期区间取场次，区分已结束/进行中；只统计已结束场次的真实记录，进行中未签到未更正计入 pending；
+// 输出：总体计数、到课率、环形图、逐日趋势、学生排行（含是否当前成员）、连续缺勤 >=2 次预警（按连续次数倒序）。
     @Transactional(readOnly = true)
     public TeacherStatsResponse teacherStats(Long classId, Long teacherId, String fromParam, String toParam) {
         Classroom classroom = requireOwner(classId, teacherId);
@@ -95,6 +105,7 @@ public class AnalyticsService {
         Set<Long> endedSessionIds = new HashSet<>();
         Set<Long> ongoingSessionIds = new HashSet<>();
         Map<LocalDate, Integer> endedSessionsByDate = new HashMap<>();
+// 遍历区间内场次：用 AttendanceService.isEnded 判断是否已结束（教师已结束或已过结束时刻），并统计每天已结束场次数。
         for (AttendanceSession session : sessions) {
             if (AttendanceService.isEnded(session, now)) {
                 endedSessionIds.add(session.getId());
@@ -103,6 +114,7 @@ public class AnalyticsService {
                 ongoingSessionIds.add(session.getId());
             }
         }
+// 取该班全部考勤记录，仅保留属于已结束场次的记录进入统计；其余场次记录不参与比率计算。
         List<AttendanceRecord> records = recordRepository.findBySessionClassroomId(classId);
         List<AttendanceRecord> endedRecords = new ArrayList<>();
         if (records != null) {
@@ -115,6 +127,7 @@ public class AnalyticsService {
                 }
             }
         }
+// 初始化区间内每一天的趋势数组（[出勤,迟到,请假,缺勤,未使用]），保证无场次的日期也输出 0 值趋势点。
         int present = 0, late = 0, leave = 0, absent = 0, pending = 0;
         Map<LocalDate, int[]> trendByDate = new LinkedHashMap<>();
         LocalDate cursor = from;
@@ -133,6 +146,7 @@ public class AnalyticsService {
                 default -> { }
             }
         }
+// 进行中场次的待签到计数：仅对真实存在的记录中 effectiveStatus(false)==PENDING 的计数，不为缺记录成员虚构待定。
         // 进行中：只对非结束场次的真实记录统计待签到（手工更正例外按实际状态展示，不虚构当前成员缺勤）
         if (records != null) {
             for (AttendanceRecord record : records) {
@@ -142,14 +156,17 @@ public class AnalyticsService {
                 }
             }
         }
+// 到课率 = (出勤 + 迟到) / (出勤 + 迟到 + 请假 + 缺勤)，分母为 0 时返回 0。
         int denominator = present + late + leave + absent;
         double rate = percentage(present + late, denominator);
         StatusCounts totals = new StatusCounts(present, late, leave, absent, pending);
+// 环形图四段（出勤/迟到/请假/缺勤），key 使用小写以匹配前端配色表。
         List<DonutSegment> donut = List.of(
                 new DonutSegment("present", "出勤", present, percentage(present, denominator)),
                 new DonutSegment("late", "迟到", late, percentage(late, denominator)),
                 new DonutSegment("leave", "请假", leave, percentage(leave, denominator)),
                 new DonutSegment("absent", "缺勤", absent, percentage(absent, denominator)));
+// 趋势点：每个日期输出已结束场次数、四状态人数与当日到课率。
         List<TrendPoint> trend = new ArrayList<>();
         for (Map.Entry<LocalDate, int[]> entry : trendByDate.entrySet()) {
             int[] day = entry.getValue();
@@ -159,6 +176,7 @@ public class AnalyticsService {
             trend.add(new TrendPoint(entry.getKey().toString(), endedCount, dayPresent, dayLate, dayLeave, dayAbsent,
                     percentage(dayPresent + dayLate, dayDenom)));
         }
+// 当前在班成员 id 集合（用于排行中标记 currentMember，成员数单独按当前成员关系计数）。
         Set<Long> currentMemberIds = new HashSet<>();
         if (members != null) {
             for (ClassroomMembership membership : members) {
@@ -172,6 +190,7 @@ public class AnalyticsService {
             studentById.put(student.getId(), student);
             endedRecordsByStudent.computeIfAbsent(student.getId(), k -> new ArrayList<>()).add(record);
         }
+// 按学生聚合已结束场次记录：计算个人四状态计数与到课率生成排行；同时从最新记录往前数连续 ABSENT 次数生成缺勤预警。
         List<StudentRanking> ranking = new ArrayList<>();
         List<AbsenceWarning> warnings = new ArrayList<>();
         for (Map.Entry<Long, List<AttendanceRecord>> entry : endedRecordsByStudent.entrySet()) {
@@ -193,6 +212,7 @@ public class AnalyticsService {
             ranking.add(new StudentRanking(student.getId(), student.getName(), student.getStudentNo(),
                     student.getEmail(), sTotal, sPresent, sLate, sLeave, sAbsent,
                     percentage(sPresent + sLate, sTotal), currentMemberIds.contains(student.getId())));
+// 连续缺勤计算：记录已按场次日期+开始时间升序，从最后一条往前连续 ABSENT 计数，遇到非缺勤停止；lastAbsent 记录最近一次缺勤日期。
             int streak = 0;
             LocalDate lastAbsent = null;
             for (int i = studentRecords.size() - 1; i >= 0; i--) {
@@ -211,6 +231,7 @@ public class AnalyticsService {
                         streak, lastAbsent == null ? null : lastAbsent.toString()));
             }
         }
+// 排行排序：到课率降序 -> 总场次降序 -> 姓名升序；预警按连续缺勤次数降序。
         ranking.sort(Comparator.comparingDouble(StudentRanking::attendanceRate).reversed()
                 .thenComparing(Comparator.comparingInt(StudentRanking::total).reversed())
                 .thenComparing(r -> r.name() == null ? "" : r.name()));
@@ -221,6 +242,9 @@ public class AnalyticsService {
                 trend, ranking, warnings);
     }
 
+// 【答辩定位：统计】studentStats：仅学生本人可查看（actorId 必须等于 studentId 且角色 STUDENT 且是该班成员）。
+// 规则：已结束场次以当场记录为准（无记录跳过不虚构缺勤）；未结束场次只统计已存在记录或加入班级之后日期的场次，缺记录记 PENDING；
+// month 参数格式 yyyy-MM，默认当前月；输出总场次/已结束场次/状态计数/到课率与整月每日状态月历（无场次 NONE、进行中待定 PENDING）。
     @Transactional(readOnly = true)
     public StudentStatsResponse studentStats(Long classId, Long studentId, Long actorId, String monthParam) {
         if (actorId == null || !actorId.equals(studentId)) {
@@ -234,6 +258,7 @@ public class AnalyticsService {
         if (!membershipRepository.existsByClassroomIdAndStudentId(classId, studentId)) {
             throw new ForbiddenException("You are not a member of this classroom");
         }
+// 查询成员关系以获取加入日期（用于判断进行中场次是否应计入该生），并解析统计月份。
         ClassroomMembership membership = membershipRepository.findByClassroomIdAndStudentId(classId, studentId)
                 .orElse(null);
         LocalDate joinedDate = membership == null ? null
@@ -251,10 +276,12 @@ public class AnalyticsService {
         LocalDateTime now = LocalDateTime.now(clock);
         int totalSessions = 0, endedSessions = 0, present = 0, late = 0, leave = 0, absent = 0, pending = 0;
         Map<LocalDate, AttendanceSession> calendarSessionByDate = new HashMap<>();
+// 遍历班级全部场次（含区间外，仅用于月历过滤）：分别处理已结束与未结束场次。
         if (sessions != null) {
             for (AttendanceSession session : sessions) {
                 boolean ended = AttendanceService.isEnded(session, now);
                 AttendanceRecord record = recordBySession.get(session.getId());
+// 已结束场次：无记录视为未参与并跳过；有记录则计入总场次与状态计数，并登记到月历（同一天多场取开始时间最晚、id 最大的一场）。
                 if (ended) {
                     // 已结束场次以当场记录为准；没有记录视为不在场/未参与，不虚构缺勤
                     if (record == null) {
@@ -270,6 +297,7 @@ public class AnalyticsService {
                         default -> { }
                     }
                     recordCalendarSession(calendarSessionByDate, session, month);
+// 未结束场次：有记录或场次日期不早于加入日期才计入；无记录或记录为 PENDING 时计入待签到。
                 } else {
                     boolean eligible = record != null
                             || joinedDate == null || !session.getDate().isBefore(joinedDate);
@@ -285,8 +313,10 @@ public class AnalyticsService {
                 }
             }
         }
+// 个人到课率与状态计数汇总。
         int denom = present + late + leave + absent;
         double rate = percentage(present + late, denom);
+// 生成整月月历：无场次 NONE；已结束无记录 NONE（带 sessionId）；无记录 PENDING；有记录按 effectiveStatus 输出状态名，PENDING 标记 pending=true。
         List<CalendarDay> calendar = new ArrayList<>();
         int daysInMonth = month.lengthOfMonth();
         for (int day = 1; day <= daysInMonth; day++) {
@@ -317,6 +347,7 @@ public class AnalyticsService {
                 new StatusCounts(present, late, leave, absent, pending), rate, RATE_BASIS, calendar);
     }
 
+// recordCalendarSession：只登记属于目标月份的场次；同一天多场时保留开始时间更晚（相同则 id 更大）的一场。
     private void recordCalendarSession(Map<LocalDate, AttendanceSession> map, AttendanceSession session, YearMonth month) {
         if (session.getDate().getYear() != month.getYear()
                 || session.getDate().getMonthValue() != month.getMonthValue()) {
@@ -330,6 +361,7 @@ public class AnalyticsService {
         }
     }
 
+// requireOwner：校验班级存在、用户存在、角色 TEACHER 且为任课教师，否则 404/403。
     private Classroom requireOwner(Long classId, Long teacherId) {
         Classroom classroom = classroomRepository.findById(classId)
                 .orElseThrow(() -> new ResourceNotFoundException("Classroom not found: " + classId));
@@ -341,6 +373,7 @@ public class AnalyticsService {
         return classroom;
     }
 
+// parseDate：空值返回默认日期；格式非 yyyy-MM-dd 抛 400。
     private LocalDate parseDate(String value, LocalDate fallback) {
         if (value == null || value.isBlank()) {
             return fallback;
@@ -352,6 +385,7 @@ public class AnalyticsService {
         }
     }
 
+// parseMonth：空值返回时钟当前月；格式非 yyyy-MM 抛 400。
     private YearMonth parseMonth(String value) {
         if (value == null || value.isBlank()) {
             return YearMonth.now(clock);
@@ -363,6 +397,7 @@ public class AnalyticsService {
         }
     }
 
+// percentage：百分比保留 2 位小数（内部按万分比四舍五入），分母 <=0 返回 0。
     private double percentage(int numerator, int denominator) {
         if (denominator <= 0) {
             return 0.0;

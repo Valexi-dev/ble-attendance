@@ -1,3 +1,5 @@
+// 文件作用：请假与补签申诉两个页面（共用同一文件）：LeaveScreen 学生提交/撤销请假、教师审批请假；AppealScreen 学生选择异常场次提交补签、教师审批补签。
+// 关联入口：MainActivity 中 Screen.Leave / Screen.Appeals 渲染，isTeacher 由当前登录用户角色决定；数据来源 Repository 的请假/补签接口。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.clickable
@@ -27,6 +29,9 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+// 【答辩定位：请假】LeaveScreen：isTeacher=true 为教师审批视图（列出本班请假单，可审批 PENDING 项）；
+// isTeacher=false 为学生视图（顶部请假表单：类型/起止时间/原因，下方为我的请假列表，可撤销待审批项）。
+// 数据加载：教师 getTeacherLeaves(classId) / 学生 getMyLeaves(classId)；提交 submitLeave -> POST api/leaves；审批 reviewLeave -> POST api/leaves/{id}/review；撤销 cancelLeave。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
@@ -50,6 +55,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
     var reviewComment by remember { mutableStateOf("") }
     var reviewBusy by remember { mutableStateOf(false) }
 
+// load：按角色拉取请假列表；reload 自增用于提交/审批/撤销后刷新。
     fun load() {
         loading = true
         error = null
@@ -68,6 +74,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
         }
     }
 
+// reload 变化时重新加载列表。
     LaunchedEffect(reload) { load() }
 
     Scaffold(
@@ -87,6 +94,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(classroom.name, style = MaterialTheme.typography.titleMedium)
+// 学生请假表单：类型三选一（PERSONAL 事假 / SICK 病假 / OTHER 其他）、开始时间、结束时间（ISO 本地日期时间字符串，默认今天 08:00~18:00）、原因输入框。
             if (!isTeacher) {
                 Text(strings.leaveType, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -113,6 +121,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                     label = { Text(strings.reason) }, modifier = Modifier.fillMaxWidth()
                 )
                 actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+// 【答辩定位：请假】提交请假按钮 onClick：防重复 -> 校验必填与开始早于结束 -> Repository.submitLeave（POST api/leaves）-> 清空原因并 reload++ 刷新列表；失败显示 actionError。
                 Button(
                     onClick = {
                         if (submitting) return@Button
@@ -146,6 +155,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                 Text(strings.leaveApproval, style = MaterialTheme.typography.titleMedium)
             }
 
+// 列表区：加载中 / 失败可重试 / 空列表 / 请假卡片列表。
             when {
                 loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
                 error != null -> {
@@ -154,6 +164,8 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                 }
                 items.isEmpty() -> Text(if (isTeacher) strings.noLeaves else strings.noLeaves)
                 else -> items.forEach { item ->
+// 请假卡片：教师端额外显示学生姓名学号；展示类型、起止时间、原因、状态、审批意见与审批人/时间；
+// 教师对 PENDING 项显示“处理”按钮打开审批弹窗；学生对 PENDING 项显示红色“取消请假”按钮调用 Repository.cancelLeave 后刷新。
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (isTeacher) {
@@ -202,6 +214,7 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
         }
     }
 
+// 请假审批弹窗：填写审批意见后点“同意”调用 Repository.reviewLeave(id, true, comment)，点“驳回”调用 reviewLeave(id, false, comment)；成功后关闭并 reload++。
     reviewTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!reviewBusy) reviewTarget = null },
@@ -267,6 +280,9 @@ fun LeaveScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
     }
 }
 
+// 【答辩定位：补签】AppealScreen：isTeacher=true 为教师补签审批中心（列出本班申诉，通过时可选更正为 PRESENT/LATE）；
+// isTeacher=false 为学生补签页（从已结束、允许补签且状态为 ABSENT/LATE 的异常场次中选择一条，填写原因提交申诉）。
+// 数据加载：教师 getTeacherAppeals(classId) / 学生 getMyAppeals 按 classId 过滤 + getStudentAttendanceHistory；提交 submitAppeal；审批 reviewAppeal。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
@@ -287,6 +303,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
     var targetStatus by remember { mutableStateOf("PRESENT") }
     var reviewBusy by remember { mutableStateOf(false) }
 
+// load：按角色拉取申诉列表；学生端同时拉取本人考勤历史用于筛选可补签场次。
     fun load() {
         loading = true
         error = null
@@ -306,6 +323,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
         }
     }
 
+// reload 变化时重新加载。
     LaunchedEffect(reload) { load() }
 
     Scaffold(
@@ -325,6 +343,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(classroom.name, style = MaterialTheme.typography.titleMedium)
+// 学生补签表单：筛选可申诉记录（状态 ABSENT/LATE 且 ended=true 且 allowMakeup=true），点击卡片选中场次，填写申诉原因后提交。
             if (!isTeacher) {
                 Text(strings.selectRecord, style = MaterialTheme.typography.titleMedium)
                 val abnormal = history.filter {
@@ -355,6 +374,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                     label = { Text(strings.appealReason) }, modifier = Modifier.fillMaxWidth()
                 )
                 actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+// 【答辩定位：补签】提交申诉按钮 onClick：校验已选场次且原因非空 -> Repository.submitAppeal(sessionId, reason)（POST api/appeals）-> 清空表单并 reload++ 刷新；失败显示 actionError。
                 Button(
                     onClick = {
                         if (submitting) return@Button
@@ -386,6 +406,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                 Text(strings.appealCenter, style = MaterialTheme.typography.titleMedium)
             }
 
+// 申诉列表区：加载中 / 失败可重试 / 空列表 / 申诉卡片列表。
             when {
                 loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
                 error != null -> {
@@ -394,6 +415,7 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                 }
                 appeals.isEmpty() -> Text(if (isTeacher) strings.noPendingAppeals else strings.noAppeals)
                 else -> appeals.forEach { item ->
+// 申诉卡片：展示场次时间、原因、原状态、审批状态、更正后状态与审批信息；教师对 PENDING 项显示“处理”按钮打开审批弹窗。
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (isTeacher) {
@@ -434,6 +456,8 @@ fun AppealScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
         }
     }
 
+// 补签审批弹窗：选择更正后的目标状态（PRESENT 出勤 / LATE 迟到）并填写审批意见；
+// “同意”调用 Repository.reviewAppeal(id, true, comment, targetStatus)，“驳回”调用 reviewAppeal(id, false, comment, null)；成功后关闭并 reload++。
     reviewTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!reviewBusy) reviewTarget = null },

@@ -1,3 +1,7 @@
+// 文件作用：设备端组件测试——验证 AndroidManifest 中 XlsxExportService（不导出）、ExportFileProvider（具名 authority、不导出、grantUriPermissions、file_paths 元数据）的真实声明，
+// 以及绑定本机 Service 写缓存文件、应用内广播回报结果、FileProvider 通过 content:// 读回字节的分享组件协作链路；测试不直接验证系统分享面板的结果。
+// 关联入口：被测组件 export/XlsxExportService.kt、ExportFileProvider.kt、ExportModels.kt；对应 AndroidManifest.xml 与 res/xml/file_paths.xml。
+// 【答辩定位：Service】【答辩定位：ContentProvider】【答辩定位：BroadcastReceiver】【答辩定位：Excel分享】分享组件声明与协作链路测试（普通保存不经过这些组件）。
 package com.example.ble_app
 
 import android.content.ComponentName
@@ -32,10 +36,12 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class ExportComponentsTest {
 
+// 通过 Instrumentation 获取被测应用（targetContext）上下文。
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Suppress("DEPRECATION")
+// 场景：检查 PackageManager 中的组件声明——Service 存在且 exported=false；Provider 的 authority 为 <包名>.fileprovider、类名正确、exported=false、grantUriPermissions=true、元数据指向 R.xml.file_paths。
     @Test
     fun manifestDeclaresNonExportedServiceAndNamedFileProvider() {
         val packageInfo = context.packageManager.getPackageInfo(
@@ -61,6 +67,8 @@ class ExportComponentsTest {
     }
 
     @Test
+// 场景：完整分享组件协作链路——主线程注册非导出广播接收器并 bindService -> 等待 LocalBinder -> submit 请求 -> 等待本机 Service 广播结果 ->
+// 断言成功、requestId/文件名一致、URI 为 content:// 且能读回原始字节、cache/exports 下文件存在且内容一致；finally 中解绑并注销接收器。
     fun boundServiceWritesCacheFileBroadcastsAndProviderServesIt() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val requestId = "it-${System.nanoTime()}"

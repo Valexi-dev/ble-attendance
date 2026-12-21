@@ -1,3 +1,5 @@
+// 文件作用：退班 / 删除班级接口回归测试——验证登录会话绑定、匿名/角色/归属权限（401/403/404/204）、退班只删成员关系保留历史、删班按外键顺序清理且不删用户。
+// 测试方式：MockMvc standalone 装配真实 AuthController + ClassroomController + ClassroomService + UserService + RestExceptionHandler，Repository 用 Mockito。
 package com.example.ble_attendance_backend.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -69,6 +71,7 @@ class ClassroomRemovalApiTest {
     private User teacher;
     private User otherTeacher;
 
+// setUp：注册教师/其他教师/学生测试用户；mock 班级实体与仓库；构造仅含 5 个仓库的 ClassroomService（扩展仓库为 null，删班跳过扩展表清理）。
     @BeforeEach
     void setUp() {
         users.clear();
@@ -110,6 +113,7 @@ class ClassroomRemovalApiTest {
                 .build();
     }
 
+// 场景：学生登录后 session 绑定 AUTH_USER_ID=学生 id；退班只调用成员关系条件删除（返回 1 行 -> 204），不删除考勤记录与场次。
     @Test
     void loginBindsAccountToSessionSoLeaveUsesServerSideIdentity() throws Exception {
         when(membershipRepository.deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(1);
@@ -126,6 +130,7 @@ class ClassroomRemovalApiTest {
         verify(sessionRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 场景：未登录调用退班与删班 -> 均 401，且不执行任何删除。
     @Test
     void removalEndpointsRejectRequestsWithoutLogin() throws Exception {
         mockMvc.perform(delete("/api/classrooms/{classId}/membership", CLASS_ID))
@@ -140,6 +145,7 @@ class ClassroomRemovalApiTest {
         verify(classroomRepository, never()).deleteClassroomById(anyLong());
     }
 
+// 场景：教师调用学生退班接口 -> 403（仅学生可退班）。
     @Test
     void teacherCannotUseLeaveEndpoint() throws Exception {
         MockHttpSession session = loginAs("teacher1@gmail.com");
@@ -151,6 +157,7 @@ class ClassroomRemovalApiTest {
         verify(membershipRepository, never()).deleteByClassroomIdAndStudentId(anyLong(), anyLong());
     }
 
+// 场景：学生调用删班接口 -> 403，不删除任何数据。
     @Test
     void studentCannotDeleteClassroom() throws Exception {
         MockHttpSession session = loginAs("student1@gmail.com");
@@ -162,6 +169,7 @@ class ClassroomRemovalApiTest {
         verify(classroomRepository, never()).deleteClassroomById(anyLong());
     }
 
+// 场景：学生退一个自己不在的班（条件删除返回 0 行）-> 404。
     @Test
     void leavingWithoutMembershipReturnsNotFoundAndWritesNothing() throws Exception {
         when(membershipRepository.deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(0);
@@ -174,6 +182,7 @@ class ClassroomRemovalApiTest {
         verify(membershipRepository).deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID);
     }
 
+// 场景：同一学生两个会话并发退班——第一次删到 1 行 204，第二次删 0 行 404（不抛 500），历史数据不被删除。
     @Test
     void secondConcurrentLeaveReturnsNotFoundInsteadOfServerError() throws Exception {
         // 两个独立会话（同一学生两次登录）同时退班：条件删除只有一笔能删到行，另一笔删除 0 行映射 404
@@ -193,6 +202,7 @@ class ClassroomRemovalApiTest {
         verify(sessionRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 场景：退不存在班级 -> 404。
     @Test
     void leavingUnknownClassroomReturnsNotFound() throws Exception {
         when(classroomRepository.findById(CLASS_ID)).thenReturn(Optional.empty());
@@ -202,6 +212,7 @@ class ClassroomRemovalApiTest {
                 .andExpect(status().isNotFound());
     }
 
+// 场景：任课教师删班 -> 204，用 Mockito InOrder 断言清理顺序：考勤记录 -> 场次 -> 成员 -> 班级；且从不删除任何用户账号。
     @Test
     void ownerDeletesClassroomInForeignKeySafeOrder() throws Exception {
         MockHttpSession session = loginAs("teacher1@gmail.com");
@@ -220,6 +231,7 @@ class ClassroomRemovalApiTest {
         verify(userRepository, never()).delete(any(User.class));
     }
 
+// 场景：其他教师删班 -> 403，所有数据保持完整（不调用任何删除方法）。
     @Test
     void otherTeacherCannotDeleteClassroomAndDataStaysIntact() throws Exception {
         MockHttpSession session = loginAs("teacher2@gmail.com");
@@ -234,6 +246,7 @@ class ClassroomRemovalApiTest {
         verify(classroomRepository, never()).deleteClassroomById(anyLong());
     }
 
+// 场景：删不存在的班级（加锁查询为空）-> 404，不触发子表删除。
     @Test
     void deletingUnknownClassroomReturnsNotFound() throws Exception {
         when(classroomRepository.findByIdForUpdate(CLASS_ID)).thenReturn(Optional.empty());
@@ -245,6 +258,7 @@ class ClassroomRemovalApiTest {
         verify(recordRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 场景：学生退班后凭邀请码重新入班成功（返回班级），验证退班不会删除历史考勤记录；显式 stub joinOpen=true 避免 Mockito 默认 false。
     @Test
     void studentCanRejoinAfterLeavingAndHistoryIsNeverDeleted() throws Exception {
         when(membershipRepository.deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(1);
@@ -268,6 +282,7 @@ class ClassroomRemovalApiTest {
         verify(recordRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 测试辅助：loginAs 调用真实登录接口并取回服务端创建的 MockHttpSession；registerUser 反射设置 id 并放入内存用户表。
     private MockHttpSession loginAs(String email) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

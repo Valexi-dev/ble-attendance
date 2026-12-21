@@ -1,3 +1,5 @@
+// 文件作用：按班签到与发起/结束场次的回归测试——覆盖开课后入班成员首次签到补建记录、重复签到幂等、无场次/时间窗外/已结束/非成员/角色错误拒绝、多场重叠取最新场、场次列表三态、教师发起/结束场次权限与幂等。
+// 测试方式：Mockito 仓库 + 固定北京时间时钟（NOW_INSIDE_WINDOW=2026-12-13 22:27），直接调用真实 AttendanceService。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -69,6 +71,7 @@ class AttendanceServiceCheckInTest {
     private ClassroomMembershipRepository membershipRepository;
     private UserRepository userRepository;
 
+// setUp：mock 班级/教师/学生实体与仓库默认行为；考勤记录加锁查询默认返回空（模拟新成员尚无记录）。
     @BeforeEach
     void setUp() {
         classroom = mock(Classroom.class);
@@ -97,6 +100,7 @@ class AttendanceServiceCheckInTest {
         when(sessionRepository.save(any(AttendanceSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
+// 场景：场次进行中，成员尚无考勤记录（开课后加入）-> checkIn 自动补建记录并保存 PRESENT，返回场次/班级/日期时间字段正确；断言查询了本班当天 ACTIVE 候选场次。
     @Test
     void createsRecordForMemberWhoJoinedAfterSessionWasStarted() {
         AttendanceSession session = openSession(SESSION_START, SESSION_END);
@@ -117,6 +121,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(session, captor.getValue().getSession());
     }
 
+// 场景：已有 PRESENT 记录时重复签到两次 -> 均返回 PRESENT 且不调用 save（幂等）。
     @Test
     void repeatedCheckInIsIdempotentAndDoesNotWriteTwice() {
         AttendanceSession session = openSession(SESSION_START, SESSION_END);
@@ -132,6 +137,7 @@ class AttendanceServiceCheckInTest {
         verify(recordRepository, never()).save(any(AttendanceRecord.class));
     }
 
+// 场景：班级当前无 ACTIVE 候选场次 -> ConflictException "No attendance session is currently open for this classroom"。
     @Test
     void rejectsWhenClassHasNoOpenSession() {
         ConflictException exception = assertThrows(ConflictException.class,
@@ -140,6 +146,7 @@ class AttendanceServiceCheckInTest {
         assertEquals("No attendance session is currently open for this classroom", exception.getMessage());
     }
 
+// 场景：只查询当前班级的候选场次，不会去查询其他班级（验证隔离性）。
     @Test
     void ignoresSessionsBelongingToOtherClasses() {
         assertThrows(ConflictException.class,
@@ -149,6 +156,7 @@ class AttendanceServiceCheckInTest {
         verify(sessionRepository, never()).findCandidatesForUpdate(OTHER_CLASS_ID, SessionStatus.ACTIVE, TODAY);
     }
 
+// 场景：开始前 1 秒（北京时间 21:59:59）签到 -> 冲突拒绝。
     @Test
     void rejectsBeforeSessionStarts() {
         openSession(SESSION_START, SESSION_END);
@@ -159,6 +167,7 @@ class AttendanceServiceCheckInTest {
         assertEquals("No attendance session is currently open for this classroom", exception.getMessage());
     }
 
+// 场景：恰好结束时刻 23:00 签到 -> 冲突拒绝（结束端点开区间）。
     @Test
     void rejectsAtExactEndInstant() {
         openSession(SESSION_START, SESSION_END);
@@ -167,6 +176,7 @@ class AttendanceServiceCheckInTest {
                 () -> serviceAt("2026-12-13T15:00:00Z").checkIn(CLASS_ID, STUDENT_ID));
     }
 
+// 场景：时间窗内但教师已结束（stop）场次 -> 冲突拒绝。
     @Test
     void rejectsAfterTeacherEndedSession() {
         AttendanceSession session = openSession(SESSION_START, SESSION_END);
@@ -176,6 +186,7 @@ class AttendanceServiceCheckInTest {
                 () -> serviceAt(NOW_INSIDE_WINDOW).checkIn(CLASS_ID, STUDENT_ID));
     }
 
+// 场景：非班级成员签到 -> 404 "Student is not a member of this classroom"。
     @Test
     void rejectsNonMemberOfTheClass() {
         when(membershipRepository.existsByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(false);
@@ -187,6 +198,7 @@ class AttendanceServiceCheckInTest {
         assertEquals("Student is not a member of this classroom", exception.getMessage());
     }
 
+// 场景：用户角色为 TEACHER -> 400 "User must have role STUDENT"。
     @Test
     void rejectsUserWithoutStudentRole() {
         when(student.getRole()).thenReturn(Role.TEACHER);
@@ -198,6 +210,7 @@ class AttendanceServiceCheckInTest {
         assertEquals("User must have role STUDENT", exception.getMessage());
     }
 
+// 场景：班级不存在 -> 404。
     @Test
     void rejectsUnknownClassroom() {
         when(classroomRepository.findById(CLASS_ID)).thenReturn(Optional.empty());
@@ -206,6 +219,7 @@ class AttendanceServiceCheckInTest {
                 () -> serviceAt(NOW_INSIDE_WINDOW).checkIn(CLASS_ID, STUDENT_ID));
     }
 
+// 场景：两个重叠场次（仓库按最新在前返回）-> 选中 id=21 的最新场次，只对其记录加锁查询。
     @Test
     void checksInToLatestOfOverlappingSessions() {
         AttendanceSession older = mockedSession(20L, LocalTime.of(9, 0), LocalTime.of(23, 30));
@@ -220,6 +234,7 @@ class AttendanceServiceCheckInTest {
         verify(recordRepository, never()).findBySessionIdAndStudentIdForUpdate(20L, STUDENT_ID);
     }
 
+// 场景：场次列表状态计算——未来场次 SCHEDULED、当前窗口内 ACTIVE、已过结束时间 INACTIVE、教师已结束 INACTIVE。
     @Test
     void sessionListShowsScheduledActiveAndEndedStatus() {
         AttendanceSession scheduled = new AttendanceSession(classroom, TODAY, LocalTime.of(23, 0), LocalTime.of(23, 30));
@@ -238,6 +253,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(SessionStatus.INACTIVE, responses.get(3).status());
     }
 
+// 场景：任课教师发起场次成功（状态 ACTIVE，保存场次）。
     @Test
     void ownerTeacherCanStartSession() {
         AttendanceSessionResponse response = serviceAt(NOW_INSIDE_WINDOW)
@@ -248,6 +264,7 @@ class AttendanceServiceCheckInTest {
         verify(sessionRepository).save(any(AttendanceSession.class));
     }
 
+// 场景：学生尝试发起场次 -> 400 "User must have role TEACHER"，不保存。
     @Test
     void studentCannotStartSession() {
         BadRequestException exception = assertThrows(BadRequestException.class,
@@ -258,6 +275,7 @@ class AttendanceServiceCheckInTest {
         verify(sessionRepository, never()).save(any(AttendanceSession.class));
     }
 
+// 场景：其他教师尝试为别人班级发起场次 -> 400 "Only the classroom teacher can start attendance for this classroom"。
     @Test
     void otherTeacherCannotStartSession() {
         User otherTeacher = mockTeacher(OTHER_TEACHER_ID);
@@ -271,6 +289,7 @@ class AttendanceServiceCheckInTest {
         verify(sessionRepository, never()).save(any(AttendanceSession.class));
     }
 
+// 场景：任课教师结束场次 -> 返回与实体状态均为 INACTIVE。
     @Test
     void ownerTeacherCanEndSession() {
         AttendanceSession session = new AttendanceSession(classroom, TODAY, SESSION_START, SESSION_END);
@@ -282,6 +301,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(SessionStatus.INACTIVE, session.getStatus());
     }
 
+// 场景：重复结束已结束场次保持幂等（仍返回 INACTIVE）。
     @Test
     void endingSessionIsIdempotent() {
         AttendanceSession session = new AttendanceSession(classroom, TODAY, SESSION_START, SESSION_END);
@@ -293,6 +313,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(SessionStatus.INACTIVE, response.status());
     }
 
+// 场景：其他教师结束场次被拒（400），场次保持 ACTIVE。
     @Test
     void otherTeacherCannotEndSession() {
         AttendanceSession session = new AttendanceSession(classroom, TODAY, SESSION_START, SESSION_END);
@@ -307,6 +328,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(SessionStatus.ACTIVE, session.getStatus());
     }
 
+// 场景：学生结束场次被拒（400 "User must have role TEACHER"），场次保持 ACTIVE。
     @Test
     void studentCannotEndSession() {
         AttendanceSession session = new AttendanceSession(classroom, TODAY, SESSION_START, SESSION_END);
@@ -319,6 +341,7 @@ class AttendanceServiceCheckInTest {
         assertEquals(SessionStatus.ACTIVE, session.getStatus());
     }
 
+// 场景：结束签到后该班不再有 ACTIVE 候选场次 -> 学生再签到冲突拒绝且不保存记录。
     @Test
     void endedSessionCannotBeCheckedInAfterwards() {
         AttendanceSession session = openSession(SESSION_START, SESSION_END);
@@ -333,6 +356,7 @@ class AttendanceServiceCheckInTest {
         verify(recordRepository, never()).save(any(AttendanceRecord.class));
     }
 
+// 测试辅助：mockTeacher 构造 mock 教师；openSession 创建并 stub 候选场次；mockedSession 构造指定 id/时间的 mock 场次；serviceAt 用固定时钟构造服务。
     private User mockTeacher(Long id) {
         User result = mock(User.class);
         when(result.getId()).thenReturn(id);

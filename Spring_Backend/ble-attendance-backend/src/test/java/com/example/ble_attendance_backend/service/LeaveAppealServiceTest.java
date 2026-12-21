@@ -1,3 +1,5 @@
+// 文件作用：请假与补签申诉业务回归测试——覆盖请假提交校验/审批覆盖考勤保留首次签到/驳回不改记录/撤销仅限待审批/审批与撤销互斥，以及补签仅限已结束允许补签的异常记录、防重复、审批更正与防覆盖请假。
+// 测试方式：Mockito 仓库 + 固定北京时间时钟（NOW=2026-12-13 22:27），构造真实 LeaveService 与 AppealService。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+// 测试类：固定班级 10、任课教师 1、其他教师 2、学生 100、已结束场次 30（12-12 22:00-23:00 已 stop）。
 class LeaveAppealServiceTest {
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final Instant NOW = Instant.parse("2026-12-13T14:27:00Z");
@@ -71,6 +74,7 @@ class LeaveAppealServiceTest {
     private LeaveService leaveService;
     private AppealService appealService;
 
+// setUp：构造测试用户/班级/已结束场次并配置仓库默认返回值；保存请假/申诉时自动回填 id（5/8）便于断言。
     @BeforeEach
     void setUp() {
         clock = Clock.fixed(NOW, BEIJING);
@@ -127,6 +131,7 @@ class LeaveAppealServiceTest {
         return user;
     }
 
+// 场景：学生请假覆盖 12-12 20:00~23:30，审批通过 -> 状态 APPROVED；已 PRESENT 的记录被改为 LEAVE 且保留原 firstCheckInAt、updatedBy=教师；已处理申请再次审批抛 ConflictException。
     @Test
     void studentSubmitsLeaveAndTeacherApprovesCoveringExistingRecordsAndKeepingFirstCheckIn() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 12, 20, 0);
@@ -156,6 +161,7 @@ class LeaveAppealServiceTest {
                 () -> leaveService.review(5L, TEACHER_ID, new ReviewRequest(false, "again", null)));
     }
 
+// 场景：请假校验与鉴权——开始晚于结束 400；其他教师审批 403；教师调用撤销接口 403；非班级成员提交 403。
     @Test
     void leaveValidationAndAuthorization() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 12, 20, 0);
@@ -176,6 +182,7 @@ class LeaveAppealServiceTest {
                 new CreateLeaveRequest(CLASS_ID, "SICK", start, end, "fever")));
     }
 
+// 场景：驳回请假只改状态不改考勤记录（不 save）；已驳回的请假不能再撤销（409）；待审批请假撤销会删除记录。
     @Test
     void leaveRejectLeavesRecordsUntouchedAndCancelOnlyPending() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 12, 20, 0);
@@ -196,6 +203,7 @@ class LeaveAppealServiceTest {
         verify(leaveRequestRepository).delete(pending);
     }
 
+// 场景：补签提交限制——进行中场次不可申诉（400）；已结束 ABSENT 可提交且 originalStatus=ABSENT；已有 PENDING 申诉重复提交 409；已 PRESENT 记录不可申诉（400）。
     @Test
     void appealOnlyForOwnEndedAbnormalRecordAndCannotBeDuplicated() {
         LocalDate today = LocalDate.of(2026, 12, 13);
@@ -230,6 +238,8 @@ class LeaveAppealServiceTest {
                 () -> appealService.submit(STUDENT_ID, new CreateAppealRequest(SESSION_ID, "ok")));
     }
 
+// 场景：补签审批——其他教师 403；任课教师同意并指定 PRESENT -> 申诉 APPROVED、originalStatus=ABSENT、correctedStatus=PRESENT、记录改为 PRESENT；
+// 从未真实签到的记录 firstCheckInAt/effectiveFirstCheckInAt 仍为 null（不把审批时间当首次签到），updatedBy=教师、updatedAt=NOW；再次审批 409；断言先锁考勤记录再锁申诉行。
     @Test
     void appealApprovalCorrectsRecordKeepsHistoryAndRejectsSecondProcessing() {
         AttendanceRecord record = new AttendanceRecord(endedSession, student);
@@ -259,6 +269,7 @@ class LeaveAppealServiceTest {
                 () -> appealService.review(8L, TEACHER_ID, new ReviewRequest(false, "again", null)));
     }
 
+// 场景：进行中未签到（即使手工更正 ABSENT）不可申诉；关闭补签的已结束场次不可申诉；已结束允许补签且手工 ABSENT 的记录可申诉；断言提交时对考勤记录使用行级写锁查询。
     @Test
     void ongoingUnsignedAndManualAbsentCannotBeAppealedButEndedManualAbsentCan() {
         LocalDate today = LocalDate.of(2026, 12, 13);
@@ -298,6 +309,7 @@ class LeaveAppealServiceTest {
                 .findBySessionIdAndStudentIdForUpdate(SESSION_ID, STUDENT_ID);
     }
 
+// 场景：补签同意不能覆盖已批准请假（LEAVE）记录 -> ConflictException；记录保持 LEAVE、申诉保持 PENDING，且不保存任何记录或申诉。
     @Test
     void appealApprovalCannotOverwriteApprovedLeaveAndKeepsPendingState() {
         AttendanceRecord record = new AttendanceRecord(endedSession, student);
@@ -319,6 +331,7 @@ class LeaveAppealServiceTest {
         verify(appealRepository, never()).save(any(MakeupAppeal.class));
     }
 
+// 场景：撤销与审批互斥——待审批撤销删除后，教师审批只能得到 404；已批准后再撤销 409 且不删除；已批准后再次审批 409。
     @Test
     void leaveCancelAndReviewAreMutuallyExclusiveAndCanceledReviewReturnsNotFound() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 12, 20, 0);

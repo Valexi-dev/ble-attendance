@@ -1,3 +1,5 @@
+// 文件作用：签到规则单元测试——覆盖数字口令/动态二维码校验、旧接口防绕过、重复签到幂等与首次签到时间、微秒精度、手工更正与请假防覆盖、迟到阈值、提前签到时间窗、新场次初始化请假记录。
+// 测试方式：直接构造 AttendanceService，仓库用 Mockito + 内存 storedRecords 模拟，serviceAt() 用固定 UTC 时间构造北京时间时钟控制边界。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,6 +57,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /** 签到规则（口令/二维码/迟到/提前/首次时间/防覆盖）的单元测试。 */
+// 测试类：固定 TODAY=2026-12-13、场次 22:00-23:00（北京时间），对应 UTC 14:00-15:00。
 class AttendanceRulesServiceTest {
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final Long CLASS_ID = 10L;
@@ -77,6 +80,7 @@ class AttendanceRulesServiceTest {
     private QrTokenRepository qrTokenRepository;
     private final Map<Long, AttendanceRecord> storedRecords = new HashMap<>();
 
+// setUp：创建教师/学生/班级并配置仓库 stub；记录查询/保存走内存 storedRecords，便于断言“是否再次写库”。
     @BeforeEach
     void setUp() {
         teacher = new User("teacher1@gmail.com", "password123", Role.TEACHER);
@@ -110,6 +114,7 @@ class AttendanceRulesServiceTest {
         when(qrTokenRepository.save(any(QrToken.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
+// 测试辅助：serviceAt 用指定 UTC 时刻构造固定时钟；session 配置签到模式与参数并 stub 候选场次；openSession 为普通模式默认场次。
     private AttendanceService serviceAt(String utcInstant) {
         Clock clock = Clock.fixed(Instant.parse(utcInstant), BEIJING);
         return new AttendanceService(sessionRepository, recordRepository, classroomRepository,
@@ -129,6 +134,7 @@ class AttendanceRulesServiceTest {
         return session(CheckInMode.NORMAL, null, 0, 0, true);
     }
 
+// 场景：CODE 模式口令 123456——旧一键 checkIn 因未带口令 400、错误口令 000000 400；正确口令签到成功 PRESENT，且只保存一次记录。
     @Test
     void codeModeRejectsMissingOrWrongCodeAndOldCheckInCannotBypass() {
         session(CheckInMode.CODE, "123456", 0, 0, true);
@@ -140,6 +146,7 @@ class AttendanceRulesServiceTest {
         verify(recordRepository, times(1)).save(any(AttendanceRecord.class));
     }
 
+// 场景：旧 markPresent 接口对 CODE 模式场次返回 400 "Use the configured check-in method for this session"，防止绕过口令。
     @Test
     void oldMarkEndpointRejectsCodeAndQrSessions() {
         AttendanceSession codeSession = session(CheckInMode.CODE, "1234", 0, 0, true);
@@ -151,6 +158,8 @@ class AttendanceRulesServiceTest {
         assertEquals("Use the configured check-in method for this session", exception.getMessage());
     }
 
+// 场景：普通场次首次签到记录 firstCheckInAt；稍后重复签到不改变首次时间且不再写库；
+// 教师手工更正为 ABSENT 后学生再签到抛 ConflictException，状态与首次时间保持，且不新增保存。
     @Test
     void repeatedCheckInKeepsFirstTimeAndManualCorrectionIsNotOverwritten() {
         openSession();
@@ -176,6 +185,7 @@ class AttendanceRulesServiceTest {
         verify(recordRepository, times(1)).save(any(AttendanceRecord.class));
     }
 
+// 场景：纳秒级当前时间首次签到被截断到微秒（123456789 -> 123456），后续响应保持同一微秒时间，不因截断抖动。
     @Test
     void repeatedCheckInTimestampsAreStableAtMicrosecondPrecision() {
         openSession();
@@ -189,6 +199,8 @@ class AttendanceRulesServiceTest {
         verify(recordRepository, times(1)).save(any(AttendanceRecord.class));
     }
 
+// 场景：旧数据 PRESENT 但无 firstCheckInAt，手工更正前固化 attendanceTime 为首次签到时间且后续更正不覆盖；
+// 从未真实签到的 ABSENT 记录被更正为 PRESENT 时，firstCheckInAt 仍为 null（不把审批时间当首次签到），但 updatedAt/updatedBy 被记录。
     @Test
     void manualUpdatePreservesLegacyRealCheckInButNeverInventsFirstCheckInForNeverChecked() {
         AttendanceSession session = openSession();
@@ -214,6 +226,7 @@ class AttendanceRulesServiceTest {
         assertEquals(TEACHER_ID, neverChecked.getUpdatedBy());
     }
 
+// 场景：已批准请假覆盖（LEAVE）的记录不允许学生签到覆盖 -> ConflictException，记录保持 LEAVE 且无保存。
     @Test
     void approvedLeaveIsNotOverwrittenByCheckIn() {
         openSession();
@@ -230,6 +243,7 @@ class AttendanceRulesServiceTest {
         verify(recordRepository, never()).save(any(AttendanceRecord.class));
     }
 
+// 场景：迟到阈值 15 分钟、22:27 签到 -> LATE；阈值 0 表示不判迟到 -> PRESENT。
     @Test
     void lateThresholdDeterminesLateAndZeroMeansNeverLate() {
         session(CheckInMode.NORMAL, null, 0, 15, true);
@@ -243,6 +257,7 @@ class AttendanceRulesServiceTest {
         assertEquals(AttendanceStatus.PRESENT, normalService.checkIn(CLASS_ID, STUDENT_ID).status());
     }
 
+// 场景：提前 15 分钟允许 21:50 签到成功；到达结束时刻 23:00 拒绝（结束时刻为开区间）；提前 5 分钟时 21:50 窗口未开启拒绝。
     @Test
     void earlyAllowanceControlsWindowAndEndInstantIsExclusive() {
         session(CheckInMode.NORMAL, null, 15, 0, true);
@@ -258,6 +273,7 @@ class AttendanceRulesServiceTest {
                 () -> serviceAt("2026-12-13T13:50:00Z").checkIn(CLASS_ID, STUDENT_ID));
     }
 
+// 场景：QR 模式——token 不存在或已过期 400；属于本场次且未过期的 token 签到成功 PRESENT。
     @Test
     void qrTokenMustBelongToSessionAndBeUnexpired() {
         AttendanceSession session = session(CheckInMode.QR, null, 0, 0, true);
@@ -273,6 +289,7 @@ class AttendanceRulesServiceTest {
         assertEquals(AttendanceStatus.PRESENT, service.checkIn(CLASS_ID, STUDENT_ID, null, "valid-token").status());
     }
 
+// 场景：创建新场次时存在与该场次时间重叠的已批准请假 -> 用 ArgumentCaptor 断言为该生保存的考勤记录初始状态即为 LEAVE。
     @Test
     void approvedLeavePreventsOverwriteAndNewSessionGetsLeaveRecord() {
         // 新场次初始化时，处于已批准请假时段的学生记录直接为 LEAVE

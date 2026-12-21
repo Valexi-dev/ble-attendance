@@ -1,3 +1,5 @@
+// 文件作用：退班/删班业务语义单元测试——验证退班只删本人成员关系且保留历史、退班后可重新入班、重复退班返回 404、删班按外键顺序清理且不删用户、非创建者/不存在班级的异常。
+// 测试方式：直接构造 ClassroomService（Mockito 仓库 + 真实 UserService），不启动 Spring、不连数据库。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,6 +56,7 @@ class ClassroomServiceRemovalTest {
     private UserRepository userRepository;
     private ClassroomService service;
 
+// setUp：mock 班级与用户实体，配置按 id/邀请码查询与成员计数 stub。
     @BeforeEach
     void setUp() {
         classroom = mock(Classroom.class);
@@ -85,6 +88,7 @@ class ClassroomServiceRemovalTest {
                 sessionRepository, new UserService(userRepository));
     }
 
+// 场景：学生退班只调用条件删除成员关系（返回 1 行），不删除考勤记录/场次/其他成员/班级本身。
     @Test
     void leavingRemovesOnlyOwnMembershipAndKeepsAttendanceHistory() {
         when(membershipRepository.deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(1);
@@ -100,6 +104,7 @@ class ClassroomServiceRemovalTest {
         verify(classroomRepository, never()).deleteClassroomById(anyLong());
     }
 
+// 场景：退班后用邀请码小写 "abc234" 重新入班成功（服务层规范化为大写匹配），不删除历史考勤；显式 stub joinOpen=true。
     @Test
     void studentCanRejoinWithValidCodeAfterLeaving() {
         when(membershipRepository.deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(1);
@@ -116,6 +121,7 @@ class ClassroomServiceRemovalTest {
         verify(recordRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 场景：教师调用退班 -> 403 且不删任何关系；非成员学生退班（删除 0 行）-> 404 "You are not a member of this classroom"。
     @Test
     void teacherCannotLeaveAndNonMemberCannotLeave() {
         ForbiddenException wrongRole = assertThrows(ForbiddenException.class,
@@ -131,6 +137,7 @@ class ClassroomServiceRemovalTest {
         verify(membershipRepository).deleteByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID);
     }
 
+// 场景：同一学生连续退班两次——第一次成功，第二次删除 0 行映射 404，不删除历史考勤。
     @Test
     void secondLeaveAfterFirstRemovedReturnsNotFound() {
         // 并发/重复退班：条件删除只对首个请求返回 1，之后删除 0 行映射 404，不再触发删 0 行异常
@@ -144,6 +151,7 @@ class ClassroomServiceRemovalTest {
         verify(recordRepository, never()).deleteByClassroomId(anyLong());
     }
 
+// 场景：任课教师删班——用 InOrder 断言清理顺序 考勤记录 -> 场次 -> 成员关系 -> 班级；从不删除用户，也不误操作其他班级。
     @Test
     void deletingClassroomCleansAttendanceFirstEvenWhenSessionsStillActive() {
         when(recordRepository.deleteByClassroomId(CLASS_ID)).thenReturn(12);
@@ -163,6 +171,7 @@ class ClassroomServiceRemovalTest {
         verify(classroomRepository, never()).findByIdForUpdate(OTHER_CLASS_ID);
     }
 
+// 场景：非任课教师删班 -> 403 且不触发任何子表清理。
     @Test
     void nonOwnerCannotDeleteClassroomAndNothingIsCleaned() {
         ForbiddenException exception = assertThrows(ForbiddenException.class,
@@ -175,6 +184,7 @@ class ClassroomServiceRemovalTest {
         verify(classroomRepository, never()).deleteClassroomById(anyLong());
     }
 
+// 场景：删除不存在的班级（加锁查询为空）-> 404，不执行清理。
     @Test
     void unknownClassroomCannotBeDeleted() {
         when(classroomRepository.findByIdForUpdate(CLASS_ID)).thenReturn(Optional.empty());

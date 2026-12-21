@@ -1,3 +1,6 @@
+// 文件作用：个人资料页——加载并修改当前用户资料（昵称/头像/学号/专业/行政班），以及修改密码；同时提供内置头像表与展示名工具函数。
+// 关联入口：MainActivity 中 Screen.Profile 渲染；数据来源 Repository.getProfile / updateProfile / changePassword。
+// 【答辩定位：个人资料】个人资料与修改密码页。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.background
@@ -25,6 +28,8 @@ import com.example.ble_app.i18n.LocalStrings
 import com.example.ble_app.i18n.fill
 import kotlinx.coroutines.launch
 
+// 内置头像表：key 存入后端 avatar 字段，页面按 key 查 emoji 展示；avatarEmoji 未匹配时回退笑脸。
+// displayName：有昵称显示昵称，否则取邮箱 @ 前的部分作为展示名（教师/学生首页、成员列表等复用）。
 data class BuiltinAvatar(val key: String, val emoji: String)
 val BuiltinAvatars = listOf(
     BuiltinAvatar("cat", "🐱"), BuiltinAvatar("dog", "🐶"),
@@ -39,6 +44,8 @@ fun avatarEmoji(key: String?): String =
 fun displayName(name: String?, email: String): String =
     if (!name.isNullOrBlank()) name else email.substringBefore("@")
 
+// ProfileScreen：进入页面时 load() 拉取资料；loading 显示进度圈，失败显示错误与重试；
+// 表单区包含头像选择、四个资料输入框、保存按钮；下半部分为旧密码/新密码/确认密码与修改密码按钮。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(onBack: () -> Unit) {
@@ -63,6 +70,7 @@ fun ProfileScreen(onBack: () -> Unit) {
     var passwordMessage by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
 
+// applyProfile：把服务端 Profile 回填到页面表单状态。
     fun applyProfile(p: Profile) {
         profile = p
         name = p.name ?: ""
@@ -72,6 +80,7 @@ fun ProfileScreen(onBack: () -> Unit) {
         adminClass = p.adminClass ?: ""
     }
 
+// load：调用 Repository.getProfile()（GET api/users/me），失败写入 loadError。
     fun load() {
         loading = true
         loadError = null
@@ -86,6 +95,7 @@ fun ProfileScreen(onBack: () -> Unit) {
         }
     }
 
+// 首次进入组合时自动加载一次个人资料。
     LaunchedEffect(Unit) { load() }
 
     Scaffold(
@@ -100,6 +110,7 @@ fun ProfileScreen(onBack: () -> Unit) {
             )
         }
     ) { padding ->
+// 加载中 / 加载失败两个提前返回分支，避免渲染未初始化的表单。
         if (loading) {
             Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -114,6 +125,7 @@ fun ProfileScreen(onBack: () -> Unit) {
             }
             return@Scaffold
         }
+// 资料表单区：头像预览与账号信息、内置头像横向选择行、昵称/学号/专业/行政班输入框。
         Column(
             modifier = Modifier
                 .padding(padding)
@@ -204,6 +216,8 @@ fun ProfileScreen(onBack: () -> Unit) {
             )
             saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             saveMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+// 【答辩定位：个人资料】保存资料按钮 onClick：防重复提交 -> 昵称不能为空 -> 构造 UpdateProfileRequest（各字段 trim，空串转 null）->
+// Repository.updateProfile（PUT api/users/me 并同步 Repository.currentUser）-> 回填表单并提示已保存；失败显示错误。
             Button(
                 onClick = {
                     if (saving) return@Button
@@ -240,6 +254,7 @@ fun ProfileScreen(onBack: () -> Unit) {
                 Text(if (saving) strings.submitting else strings.save)
             }
 
+// 修改密码区：旧密码、新密码、确认密码三个隐藏输入框 + 修改密码按钮。
             HorizontalDivider()
             Text(strings.changePassword, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
@@ -271,6 +286,8 @@ fun ProfileScreen(onBack: () -> Unit) {
             )
             passwordError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             passwordMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+// 修改密码按钮 onClick：本地校验（必填、两次新密码一致、新密码 8~120 位且非空白）->
+// Repository.changePassword（PUT api/users/me/password）-> 成功提示并清空输入框；失败显示错误（如旧密码不正确）。
             OutlinedButton(
                 onClick = {
                     if (passwordBusy) return@OutlinedButton

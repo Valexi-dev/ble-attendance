@@ -1,3 +1,5 @@
+// 文件作用：设置页——语言切换（中文/English）与已登录时的个人资料入口。
+// 关联入口：MainActivity 中 Screen.Settings 渲染；语言切换调用 LanguageManager.setLanguage 写 SharedPreferences 并触发全局重组。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.clickable
@@ -17,6 +19,8 @@ import com.example.ble_app.i18n.AppLanguage
 import com.example.ble_app.i18n.LanguageManager
 import com.example.ble_app.i18n.LocalStrings
 
+// SettingsScreen：读取当前语言与当前用户；onProfileClick 非空且已登录时显示个人资料卡片，点击进入 ProfileScreen。
+// 语言卡片内两个选项点击即切换语言并持久化，RadioButton 显示当前选中项。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onProfileClick: (() -> Unit)? = null) {
@@ -89,6 +93,7 @@ fun SettingsScreen(onBack: () -> Unit, onProfileClick: (() -> Unit)? = null) {
     }
 }
 
+// LanguageOption：单个语言选项行（单选圆点 + 语言名），整行可点击。
 @Composable
 private fun LanguageOption(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(

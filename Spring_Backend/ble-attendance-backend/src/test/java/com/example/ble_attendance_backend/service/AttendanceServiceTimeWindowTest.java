@@ -1,3 +1,5 @@
+// 文件作用：学生签到时间窗确定性回归测试——验证 markPresent 在北京时间下的开始/结束边界（含端点与跨日）、不受 JVM 默认时区影响、已结束场次/核验串/非成员/非学生等拒绝分支。
+// 测试方式：Mockito 仓库 + 固定 Clock（Asia/Shanghai），不启动 Spring、不连数据库；每个用例用 serviceAt 构造真实 AttendanceService 与真实考勤记录。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +67,7 @@ class AttendanceServiceTimeWindowTest {
 
     private TimeZone originalDefaultTimeZone;
 
+// setUp：mock 班级与学生实体，配置仓库默认返回值；保存原始 JVM 默认时区以便 tearDown 恢复。
     @BeforeEach
     void setUp() {
         classroom = mock(Classroom.class);
@@ -93,6 +96,7 @@ class AttendanceServiceTimeWindowTest {
         TimeZone.setDefault(originalDefaultTimeZone);
     }
 
+// 场景：北京时间 22:27 处于 22:00-23:00 窗口内 -> 签到成功 PRESENT，响应学生 id 正确且实体状态被改写。
     @Test
     void marksPresentInsideBeijingWindow() {
         AttendanceService service = serviceAt("2026-12-13T14:27:00Z", SESSION_DATE,
@@ -105,6 +109,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.PRESENT, record.getStatus());
     }
 
+// 场景：恰好开始时刻 22:00（UTC 14:00）-> 允许签到（开始端点为闭区间）。
     @Test
     void allowsMarkAtExactStartInstant() {
         AttendanceService service = serviceAt("2026-12-13T14:00:00Z", SESSION_DATE,
@@ -113,6 +118,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.PRESENT, mark(service).status());
     }
 
+// 场景：恰好结束时刻 23:00（UTC 15:00）-> 拒绝（结束端点为开区间），记录保持 ABSENT。
     @Test
     void rejectsAtExactEndInstant() {
         AttendanceService service = serviceAt("2026-12-13T15:00:00Z", SESSION_DATE,
@@ -122,6 +128,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：结束 1 秒后 23:00:01 -> 拒绝。
     @Test
     void rejectsOneSecondAfterEnd() {
         AttendanceService service = serviceAt("2026-12-13T15:00:01Z", SESSION_DATE,
@@ -130,6 +137,7 @@ class AttendanceServiceTimeWindowTest {
         assertNotActive(service);
     }
 
+// 场景：开始前 1 秒 21:59:59 -> 拒绝，记录保持 ABSENT。
     @Test
     void rejectsBeforeStart() {
         AttendanceService service = serviceAt("2026-12-13T13:59:59Z", SESSION_DATE,
@@ -139,6 +147,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：验证按北京时间而非印度时区判定——UTC 14:27 印度时间 19:57 会让 19:30-20:30 误通过，北京时间下已结束应拒绝。
     @Test
     void rejectsSessionThatWouldOnlyFitIndiaTimeZone() {
         // 北京时间 22:27（UTC 14:27）对应印度时间 19:57。
@@ -149,6 +158,7 @@ class AttendanceServiceTimeWindowTest {
         assertNotActive(service);
     }
 
+// 场景：跨日期误判——UTC 16:30 是北京时间 12-14 00:30，12-13 的场次应已结束，拒绝签到。
     @Test
     void rejectsPreviousDaySessionAfterBeijingMidnight() {
         // UTC 16:30 = 北京时间 2026-12-14 00:30，但印度时间仍是 12-13 22:00。
@@ -160,6 +170,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：同一时刻 12-14 00:30 应允许签到 12-14 00:00-01:00 的场次（跨日正确）。
     @Test
     void allowsNextDaySessionAfterBeijingMidnight() {
         // 同一时刻（北京时间 12-14 00:30）应允许签到 12-14 00:00-01:00 的场次。
@@ -169,6 +180,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.PRESENT, mark(service).status());
     }
 
+// 场景：把 JVM 默认时区改为 UTC，业务时钟仍为 Asia/Shanghai -> 北京时间窗口内签到成功（验证不依赖 JVM 默认时区）。
     @Test
     void ignoresJvmDefaultTimeZone() {
         // 模拟服务器/JVM 默认时区为 UTC，时间窗仍应按北京时间判定。
@@ -179,6 +191,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.PRESENT, mark(service).status());
     }
 
+// 场景：时间窗内但场次已被教师结束（status=INACTIVE）-> 拒绝，记录保持 ABSENT。
     @Test
     void rejectsStoppedSessionWhileInsideWindow() {
         AttendanceService service = serviceAt("2026-12-13T14:27:00Z", SESSION_DATE,
@@ -190,6 +203,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：核验串不是 DUMMY_FACE_VERIFIED -> 400 "Unsupported attendance verification"，记录不变。
     @Test
     void rejectsUnsupportedVerificationWhileActive() {
         AttendanceService service = serviceAt("2026-12-13T14:27:00Z", SESSION_DATE,
@@ -202,6 +216,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：非班级成员 -> 404 "Student is not a member of this classroom"，记录不变。
     @Test
     void rejectsNonMemberWhileActive() {
         when(membershipRepository.existsByClassroomIdAndStudentId(CLASS_ID, STUDENT_ID)).thenReturn(false);
@@ -214,6 +229,7 @@ class AttendanceServiceTimeWindowTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：操作者角色为教师而非学生 -> 400 "User must have role STUDENT"。
     @Test
     void rejectsNonStudentWhileActive() {
         when(student.getRole()).thenReturn(Role.TEACHER);
@@ -225,6 +241,8 @@ class AttendanceServiceTimeWindowTest {
         assertEquals("User must have role STUDENT", exception.getMessage());
     }
 
+// 测试辅助：mark 用固定核验串调用旧签到接口；assertNotActive 断言 400 且消息为场次未激活；
+// serviceAt 用固定 UTC 时刻 + Asia/Shanghai 时钟构造服务，并重置 session/record mock 与仓库 stub。
     private AttendanceRecordResponse mark(AttendanceService service) {
         return service.markPresent(SESSION_ID, STUDENT_ID, new MarkAttendanceRequest("DUMMY_FACE_VERIFIED"));
     }

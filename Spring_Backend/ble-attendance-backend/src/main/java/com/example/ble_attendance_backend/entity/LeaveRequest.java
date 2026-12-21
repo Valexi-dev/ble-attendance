@@ -1,3 +1,7 @@
+// 文件作用：请假单实体，对应 leave_requests 表；记录学生请假类型、起止时间、原因、审批状态与审批信息。
+// 关联入口：LeaveService 提交/撤销/审批请假，并在新建场次或审批通过时判断是否覆盖场次考勤；LeaveController 暴露接口；
+// coversSession 用于判断请假时间段是否与场次时间有交集。
+// 【答辩定位：请假】
 package com.example.ble_attendance_backend.entity;
 
 import jakarta.persistence.Column;
@@ -14,6 +18,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDateTime;
 
+// 实体映射：startAt/endAt 为本地日期时间（不带时区），与教师提交的场次时间口径一致；status 以字符串存 PENDING/APPROVED/REJECTED。
 @Entity
 @Table(name = "leave_requests")
 public class LeaveRequest {
@@ -57,6 +62,7 @@ public class LeaveRequest {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
+// 无参构造供 JPA 使用；业务构造器初始状态 PENDING 并记录创建时间。
     protected LeaveRequest() {
     }
 
@@ -72,6 +78,7 @@ public class LeaveRequest {
         this.createdAt = Instant.now();
     }
 
+// getter 组。
     public Long getId() { return id; }
     public Classroom getClassroom() { return classroom; }
     public User getStudent() { return student; }
@@ -85,6 +92,7 @@ public class LeaveRequest {
     public LocalDateTime getReviewedAt() { return reviewedAt; }
     public Instant getCreatedAt() { return createdAt; }
 
+// approve / reject：写入审批结果、审批人、审批意见与审批时间。
     public void approve(Long reviewerId, String comment, LocalDateTime now) {
         this.status = LeaveStatus.APPROVED;
         this.reviewedBy = reviewerId;
@@ -99,6 +107,7 @@ public class LeaveRequest {
         this.reviewedAt = now;
     }
 
+// coversSession：场次起止时间段与请假起止时间段只要有交集（含端点）即视为覆盖。
     /** 判断某个场次日期与时间段是否落在请假时间范围内（有交集即覆盖）。 */
     public boolean coversSession(java.time.LocalDate date, java.time.LocalTime start, java.time.LocalTime end) {
         LocalDateTime sessionStart = LocalDateTime.of(date, start);

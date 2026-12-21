@@ -1,3 +1,5 @@
+// 文件作用：角色选择首页——教师模式、学生模式两个大按钮和设置入口。
+// 关联入口：MainActivity 中 Screen.RoleSelection 分支渲染；回调分别切到 TeacherLogin / StudentLogin / Settings。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.layout.*
@@ -8,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.ble_app.i18n.LocalStrings
 
+// HomeScreen：居中纵向布局；两个按钮分别触发 onTeacherModeClick / onStudentModeClick，底部文字按钮触发 onSettingsClick。
 @Composable
 fun HomeScreen(
     onTeacherModeClick: () -> Unit,

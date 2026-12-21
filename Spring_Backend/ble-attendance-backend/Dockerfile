@@ -12,6 +12,7 @@ RUN mvn -B -Dmaven.test.skip=true dependency:go-offline
 COPY src ./src
 RUN mvn -B -Dmaven.test.skip=true clean package
 
+# 多阶段构建说明：build 阶段用 Maven 镜像编译打包（跳过测试、使用阿里云镜像加速）；运行阶段仅保留 JRE 与 app.jar，暴露 8080 端口。
 # 运行阶段：只保留 JRE，镜像更小
 FROM eclipse-temurin:21-jre
 WORKDIR /app

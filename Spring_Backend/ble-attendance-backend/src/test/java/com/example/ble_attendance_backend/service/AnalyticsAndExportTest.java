@@ -1,3 +1,5 @@
+// 文件作用：统计口径与 Excel 导出回归测试——验证教师/学生统计只算已结束场次真实记录、进行中未签到记待签到不计入到课率、连续缺勤预警、月历状态、已退班学生历史保留、新成员不虚构缺勤，以及 xlsx 是真实 ZIP 且 XML 特殊字符被转义。
+// 测试方式：Mockito 仓库 + 固定北京时间时钟（2026-12-13 22:27），构造真实 AnalyticsService 与 ExcelExportService。
 package com.example.ble_attendance_backend.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,6 +62,8 @@ class AnalyticsAndExportTest {
     private AnalyticsService analyticsService;
     private ExcelExportService excelExportService;
 
+// setUp：构造教师、两名学生（Bob 姓名含 & 与 < 用于验证 XML 转义）、班级；
+// 场次 ended1（12-11 已结束）、ended2（12-12 已结束）、ongoing（12-13 22:00-23:00 进行中）；配置 6 条考勤记录与仓库 stub。
     @BeforeEach
     void setUp() {
         teacher = user(TEACHER_ID, "teacher1@gmail.com", Role.TEACHER, "Teacher", null);
@@ -134,6 +138,8 @@ class AnalyticsAndExportTest {
         return record;
     }
 
+// 场景：教师统计 12-11~12-13——成员数 2、场次 3（已结束 2、进行中 1）；总体出勤 2、缺勤 2、待签到 1；到课率 50%；
+// 排行 Alice 100% 第一、Bob 0% 第二且连续缺勤 2 次触发预警；趋势 3 天每天已结束场次数正确；口径说明包含“已结束”。
     @Test
     void teacherStatsExcludeOngoingPendingFromRateAndWarnConsecutiveAbsence() {
         TeacherStatsResponse stats = analyticsService.teacherStats(CLASS_ID, TEACHER_ID, "2026-12-11", "2026-12-13");
@@ -163,6 +169,8 @@ class AnalyticsAndExportTest {
         assertTrue(stats.rateBasis().contains("已结束"));
     }
 
+// 场景：学生统计 2026-12——总场次 3、已结束 2；出勤 2、缺勤 0、待签到 1（进行中未签到不落库）；到课率 100%；
+// 月历 12-13 为 PENDING/pending=true，12-11 为 PRESENT。
     @Test
     void studentStatsShowPendingForOngoingUnsignedAndMonthlyCalendar() {
         // 学生1在已结束场次出勤、进行中场次尚未签到
@@ -187,6 +195,8 @@ class AnalyticsAndExportTest {
         assertEquals("PRESENT", day11.status());
     }
 
+// 场景：单场次导出——文件名为 attendance-session-30.xlsx；解压 ZIP 验证包含 [Content_Types].xml、xl/workbook.xml、xl/worksheets/sheet1.xml；
+// 工作表含姓名 Alice、学号 2026001，且 Bob & <B> 被转义为 Bob &amp; &lt;B&gt;；escapeXml 单元断言。
     @Test
     void xlsxIsRealZipWithEscapedData() throws Exception {
         ExcelExportService.ExcelFile file = excelExportService.exportSession(30L, TEACHER_ID);
@@ -210,6 +220,7 @@ class AnalyticsAndExportTest {
         assertEquals("A&amp;B&lt;&lt;", ExcelExportService.escapeXml("A&B<<"));
     }
 
+// 场景：班级汇总导出——文件名以 attendance-class-10- 开头；工作表含“到课率”“Alice”“待签到”以及 100.00%。
     @Test
     void classSummaryExportIncludesSessionsAndAttendanceRate() throws Exception {
         ClassroomMembership m1 = new ClassroomMembership(classroom, student1);
@@ -233,6 +244,7 @@ class AnalyticsAndExportTest {
         assertTrue(sheet.contains("100.00%"));
     }
 
+// 场景：新成员（12-13 加入）月历——已结束且无记录的 12-11/12-12 为 NONE 不计缺勤；进行中 12-13 无记录为 PENDING；缺勤 0、到课率 0%。
     @Test
     void newMemberCalendarDoesNotFabricateAbsenceForEndedSessionsWithoutRecord() {
         ClassroomMembership m2 = new ClassroomMembership(classroom, student2);
@@ -256,6 +268,7 @@ class AnalyticsAndExportTest {
         assertTrue(day13.pending());
     }
 
+// 场景：进行中场次单场导出——未签到记录显示“待签到”且不出现“缺勤”。
     @Test
     void singleSessionExportShowsPendingForOngoingUnsigned() throws Exception {
         when(sessionRepository.findById(32L)).thenReturn(Optional.of(ongoing));
@@ -275,6 +288,7 @@ class AnalyticsAndExportTest {
         assertTrue(!sheet.contains("缺勤"));
     }
 
+// 场景：学生与教师到课率一致——仅已结束场次计入分母；已结束缺勤 1 场、进行中已签到 1 场 -> 双方到课率均 0%，学生缺勤 1、出勤 0、已结束 1、总场次 2、待签到 0。
     @Test
     void studentRateMatchesTeacherAndOnlyEndedRecordsCount() {
         // 已结束 1 场缺勤，进行中 1 场已签到；另一场已结束但无记录，不可虚构缺勤
@@ -299,6 +313,8 @@ class AnalyticsAndExportTest {
         assertEquals(0, student.counts().pending());
     }
 
+// 场景：已退班学生历史保留——当前成员只有新成员 New Bob，但已退班 Removed Alice 的 3 场出勤记录仍计入统计与导出（currentMember=false），新成员不虚构缺勤；
+// 结束看板同样只按当场记录展示（已退班学生仍计入已签到），当前新成员不被虚构为缺勤。
     @Test
     void removedStudentHistoryIsKeptAndNewMemberGetsNoFabricatedAbsence() throws Exception {
         User removed = user(103L, "removed@gmail.com", Role.STUDENT, "Removed Alice", "2026103");

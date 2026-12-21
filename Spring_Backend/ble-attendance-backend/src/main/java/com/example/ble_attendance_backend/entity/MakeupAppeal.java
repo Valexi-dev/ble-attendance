@@ -1,3 +1,6 @@
+// 文件作用：补签申诉实体，对应 makeup_appeals 表；记录学生对某场次考勤的申诉原因、原状态、审批目标状态、实际更正状态与审批信息。
+// 关联入口：AppealService 提交/审批补签，审批通过时把考勤记录更正为目标状态；AppealController 暴露接口。
+// 【答辩定位：补签】
 package com.example.ble_attendance_backend.entity;
 
 import jakarta.persistence.Column;
@@ -13,6 +16,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
+// 实体映射：originalStatus 保留提交时的状态；targetStatus 为同意后的目标状态；correctedStatus 为实际写入状态。
 @Entity
 @Table(name = "makeup_appeals")
 public class MakeupAppeal {
@@ -62,6 +66,7 @@ public class MakeupAppeal {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
+// 无参构造供 JPA 使用；业务构造器初始状态 PENDING 并保存原始状态。
     protected MakeupAppeal() {
     }
 
@@ -74,6 +79,7 @@ public class MakeupAppeal {
         this.createdAt = Instant.now();
     }
 
+// getter 组。
     public Long getId() { return id; }
     public AttendanceSession getSession() { return session; }
     public User getStudent() { return student; }
@@ -87,6 +93,7 @@ public class MakeupAppeal {
     public Instant getReviewedAt() { return reviewedAt; }
     public Instant getCreatedAt() { return createdAt; }
 
+// approve：记录同意结果、审批人/意见、目标状态与实际更正状态、审批时间。
     public void approve(Long reviewerId, String comment, AttendanceStatus target, AttendanceStatus corrected, Instant now) {
         this.status = AppealStatus.APPROVED;
         this.reviewedBy = reviewerId;
@@ -96,6 +103,7 @@ public class MakeupAppeal {
         this.reviewedAt = now;
     }
 
+// reject：记录驳回结果、审批人/意见与审批时间。
     public void reject(Long reviewerId, String comment, Instant now) {
         this.status = AppealStatus.REJECTED;
         this.reviewedBy = reviewerId;

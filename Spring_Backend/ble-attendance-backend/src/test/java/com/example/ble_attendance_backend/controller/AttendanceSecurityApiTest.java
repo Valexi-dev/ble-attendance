@@ -1,3 +1,5 @@
+// 文件作用：考勤接口会话鉴权回归测试——验证 /records 与手工更正接口的匿名/学生/其他教师/任课教师权限边界，以及 PENDING 只影响响应不改库。
+// 测试方式：MockMvc standalone（真实 AttendanceController + AttendanceService + RestExceptionHandler），Repository 用 Mockito，时钟固定为 2026-12-13 22:27 北京时间。
 package com.example.ble_attendance_backend.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,6 +46,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+// 场景总览：固定场次 22:00-23:00 处于进行中，学生记录初始 ABSENT（展示为 PENDING）。
 /** 考勤接口会话鉴权回归：学生不得读取全班明细，手工更正只在任课教师事务内完成。 */
 class AttendanceSecurityApiTest {
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
@@ -64,6 +67,7 @@ class AttendanceSecurityApiTest {
     private AttendanceService attendanceService;
     private MockMvc mockMvc;
 
+// setUp：构造教师/其他教师/学生、班级、场次与考勤记录，并配置 Mock 仓库返回值；用固定时钟保证“进行中”判定稳定。
     @BeforeEach
     void setUp() {
         teacher = user(TEACHER_ID, "teacher1@gmail.com", Role.TEACHER, "Teacher");
@@ -103,6 +107,7 @@ class AttendanceSecurityApiTest {
                 .build();
     }
 
+// 测试辅助：反射设置实体 id/姓名；创建携带或不携带 AUTH_USER_ID 的 MockHttpSession。
     private User user(Long id, String email, Role role, String name) {
         User user = new User(email, "password123", role);
         ReflectionTestUtils.setField(user, "id", id);
@@ -118,6 +123,7 @@ class AttendanceSecurityApiTest {
         return session;
     }
 
+// 场景：GET 场次考勤明细——匿名 401、学生 403、非任课教师 403、任课教师 200 且未签到记录展示 PENDING；断言数据库状态仍为 ABSENT（展示态不落库）。
     @Test
     void recordsEndpointOnlyAllowsOwnerTeacherAndShowsPendingForOngoingUnsigned() throws Exception {
         mockMvc.perform(get("/api/attendance/sessions/{sid}/records", SESSION_ID))
@@ -137,6 +143,7 @@ class AttendanceSecurityApiTest {
         assertEquals(AttendanceStatus.ABSENT, record.getStatus());
     }
 
+// 场景：PUT 手工更正为 LEAVE——匿名 401、学生 403、其他教师 403 且不调用 save；任课教师 200，响应状态 LEAVE、manuallyAdjusted=true、updatedBy=教师 id，实体同步更新并保存。
     @Test
     void teacherManualUpdateWorksForOwnerAndRejectsStudentsOtherTeachersAndAnonymous() throws Exception {
         mockMvc.perform(put("/api/attendance/sessions/{sid}/students/{uid}", SESSION_ID, STUDENT_ID)

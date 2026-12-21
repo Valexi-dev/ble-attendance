@@ -1,3 +1,5 @@
+// 文件作用：签到场次实体，对应 attendance_sessions 表；记录所属班级、日期、起止时间、状态（ACTIVE/INACTIVE）、签到模式、数字口令、时间窗参数与补签开关。
+// 关联入口：AttendanceService 创建/结束/查询场次；AttendanceRecord 属于某场次；QrToken 绑定场次；LeaveService 按时间判断请假是否覆盖场次。
 package com.example.ble_attendance_backend.entity;
 
 import jakarta.persistence.Column;
@@ -14,6 +16,7 @@ import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
+// 实体映射：status 以字符串存 ACTIVE/INACTIVE；checkInMode 以字符串存 NORMAL/CODE/QR；时间窗与补签字段允许为空以兼容旧数据。
 @Entity
 @Table(name = "attendance_sessions")
 public class AttendanceSession {
@@ -58,6 +61,7 @@ public class AttendanceSession {
     @Column(name = "allow_makeup")
     private Boolean allowMakeup;
 
+// 无参构造供 JPA 使用；业务构造器创建时默认 ACTIVE、NORMAL 模式、时间窗 0 分钟、允许补签。
     protected AttendanceSession() {
     }
 
@@ -73,6 +77,7 @@ public class AttendanceSession {
         this.allowMakeup = Boolean.TRUE;
     }
 
+// getter 组：对可空旧字段给出兼容默认值（模式默认 NORMAL、分钟数默认 0、补签默认 true）。
     public Long getId() { return id; }
     public Classroom getClassroom() { return classroom; }
     public LocalDate getDate() { return date; }
@@ -85,6 +90,7 @@ public class AttendanceSession {
     public int getLateThresholdMinutes() { return lateThresholdMinutes == null ? 0 : lateThresholdMinutes; }
     public boolean isAllowMakeup() { return allowMakeup == null || allowMakeup; }
 
+// configure：创建场次时一次性写入签到模式、口令、提前/迟到分钟数与是否允许补签。
     public void configure(CheckInMode mode, String code, int earlyMinutes, int lateThreshold, boolean makeup) {
         this.checkInMode = mode;
         this.checkInCode = code;
@@ -93,6 +99,7 @@ public class AttendanceSession {
         this.allowMakeup = makeup;
     }
 
+// updateCode：更新数字口令（如重置口令时调用）。
     public void updateCode(String code) {
         this.checkInCode = code;
     }

@@ -1,3 +1,5 @@
+// 文件作用：统计页——教师端展示班级考勤总览（出勤率、环形图、趋势柱状图、学生排行、连续缺勤预警）并可导出班级 Excel；学生端展示个人出勤率、环形图与月历。
+// 关联入口：MainActivity 中 Screen.TeacherStats / Screen.StudentStats 渲染（isTeacher 区分）；数据来源 Repository.getTeacherStats / getStudentStats / downloadClassExport。
 package com.example.ble_app.ui
 
 import androidx.compose.foundation.Canvas
@@ -33,6 +35,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 
+// 图表配色与状态颜色映射：present 绿、late 橙、leave 蓝、absent 红、pending 灰；键同时兼容小写（图表段）与大写（考勤状态）。
 private val ChartColors = mapOf(
     "present" to Color(0xFF2E7D32),
     "late" to Color(0xFFEF6C00),
@@ -49,6 +52,8 @@ private fun segmentColor(key: String?): Color = when (key) {
     else -> Color(0xFF9E9E9E)
 }
 
+// StatsScreen：教师端默认查询最近 30 天（fromDate/toDate），学生端默认当前月（month）；
+// reloadToken 自增触发重新请求；界面顶部为筛选区，下方按 loading / error / 统计内容展示。
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
@@ -63,6 +68,7 @@ fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var reloadToken by remember { mutableStateOf(0) }
 
+// 【答辩定位：统计】load：教师调 Repository.getTeacherStats(classId, fromDate, toDate)（GET .../stats）；学生调 getStudentStats(classId, month)（GET .../attendance/me/stats）。
     fun load() {
         loading = true
         error = null
@@ -104,6 +110,7 @@ fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(classroom.name, style = MaterialTheme.typography.titleMedium)
+// 教师筛选区：最近 7 天/30 天快捷按钮、自定义起止日期输入框与“应用”按钮（修改 fromDate/toDate 后点应用或快捷按钮都会 reloadToken++ 重新查询）。
             if (isTeacher) {
                 Text(strings.dateRange, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,6 +144,7 @@ fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                     )
                 }
                 Button(onClick = { reloadToken++ }, modifier = Modifier.fillMaxWidth()) { Text(strings.apply) }
+// 学生筛选区：上个月/下个月按钮切换 month（YearMonth），并立即重新查询。
             } else {
                 Text(strings.month, style = MaterialTheme.typography.titleMedium)
                 Row(
@@ -150,6 +158,7 @@ fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
                 }
             }
 
+// 状态区：加载中显示进度圈；出错显示错误与重试；成功后按角色渲染教师或学生统计内容。
             if (loading) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -180,6 +189,7 @@ fun StatsScreen(classroom: Classroom, isTeacher: Boolean, onBack: () -> Unit) {
     }
 }
 
+// DonutChart：用 Canvas 绘制环形图；按各段 count 占比计算 sweepAngle 从 -90° 起顺时针绘制，中心画圆留空并显示中心文字；右侧为图例（标签、数量、百分比）。
 @Composable
 private fun DonutChart(segments: List<DonutSegment>, centerTop: String, centerBottom: String) {
     val total = segments.sumOf { it.count }
@@ -238,6 +248,7 @@ private fun DonutChart(segments: List<DonutSegment>, centerTop: String, centerBo
     }
 }
 
+// TrendChart：按天绘制出勤率柱状图（柱高 = attendanceRate/100 归一化），底部显示首尾日期。
 @Composable
 private fun TrendChart(trend: List<TrendPoint>) {
     if (trend.isEmpty()) return
@@ -270,6 +281,8 @@ private fun TrendChart(trend: List<TrendPoint>) {
     }
 }
 
+// TeacherStatsContent：教师统计内容——成员数/已结束场次/待定数、出勤率与计算口径说明、环形图、趋势图、排行（非当前成员会标红提示）、缺勤预警；
+// 【答辩定位：Excel保存】【答辩定位：Excel分享】底部 ExcelExportControls 使用 Repository.downloadClassExport(classId, stats.from, stats.to) 导出当前筛选区间，同一份字节可保存到手机或分享。
 @Composable
 private fun TeacherStatsContent(stats: TeacherStats, classroom: Classroom) {
     val strings = LocalStrings.current
@@ -343,6 +356,8 @@ private fun TeacherStatsContent(stats: TeacherStats, classroom: Classroom) {
     exportError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
+// StudentStatsContent：学生统计内容——出勤率、待定/已结束场次数、环形图（前端自行按四状态计数算百分比）与月历；
+// 月历每 7 天一行，按状态着色背景并显示日期与状态文案，pending 显示待定。
 @Composable
 private fun StudentStatsContent(stats: StudentStats) {
     val strings = LocalStrings.current

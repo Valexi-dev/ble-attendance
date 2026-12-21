@@ -16,6 +16,8 @@
 --    -> attendance_records -> attendance_sessions -> classroom_members -> classrooms。
 -- ============================================================
 
+-- 文件作用：方案 B 增量迁移脚本主体：通过存储过程 apply_attendance_v2 幂等补齐个人资料字段、入班开关、签到规则字段、首次签到/更正字段、状态枚举 LEAVE，并新建请假/补签/二维码令牌三张表。
+-- 执行方式：先备份数据库，再由部署人员在目标库执行本脚本一次；末尾 CALL 调用存储过程并删除临时存储过程。
 DELIMITER $$
 
 DROP PROCEDURE IF EXISTS apply_attendance_v2 $$
@@ -23,6 +25,7 @@ DROP PROCEDURE IF EXISTS apply_attendance_v2 $$
 CREATE PROCEDURE apply_attendance_v2()
 BEGIN
     -- ---------- users: 个人中心字段 ----------
+-- users 表：新增个人中心字段 avatar/student_no/major/admin_class（均可空，兼容老账号）。
     IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar') THEN
         ALTER TABLE users ADD COLUMN avatar VARCHAR(64) NULL;
@@ -41,12 +44,14 @@ BEGIN
     END IF;
 
     -- ---------- classrooms: 自由入班开关 ----------
+-- classrooms 表：join_open 控制是否允许学生凭邀请码自由入班（NULL 按允许处理）。
     IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classrooms' AND COLUMN_NAME = 'join_open') THEN
         ALTER TABLE classrooms ADD COLUMN join_open BIT(1) NULL DEFAULT b'1';
     END IF;
 
     -- ---------- attendance_sessions: 签到规则 ----------
+-- attendance_sessions 表：新增签到模式 check_in_mode、数字口令 check_in_code、允许提前签到分钟数、迟到阈值分钟数、是否允许补签，并回填 NULL 旧数据默认值。
     IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_sessions' AND COLUMN_NAME = 'check_in_mode') THEN
         ALTER TABLE attendance_sessions ADD COLUMN check_in_mode VARCHAR(20) NULL;
@@ -73,6 +78,7 @@ BEGIN
     UPDATE attendance_sessions SET allow_makeup = b'1' WHERE allow_makeup IS NULL;
 
     -- ---------- attendance_records: 首次签到与更正分离 ----------
+-- attendance_records 表：新增 first_check_in_at（首次真实签到时间）、updated_at/updated_by（最近更正信息）、manually_adjusted（是否人工调整）。
     IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_records' AND COLUMN_NAME = 'first_check_in_at') THEN
         ALTER TABLE attendance_records ADD COLUMN first_check_in_at DATETIME(6) NULL;
@@ -95,6 +101,7 @@ BEGIN
     -- 从未真实签到（ABSENT）的记录经手工/补签审批改为出勤时，first_check_in_at 保持为空，不把审批时间当首次签到。
     -- 注意：PENDING 仅为响应展示态，不加入数据库 ENUM，也不会写入数据库。
 
+-- 状态列兼容：若原 status 为 ENUM 则扩充 LEAVE；若为 VARCHAR 则统一为 VARCHAR(20) 非空。
     -- 旧 MySQL 枚举扩充 LEAVE（若历史列为 VARCHAR 则改为 MODIFY COLUMN ... VARCHAR(20)）
     SET @status_type := (SELECT DATA_TYPE FROM information_schema.COLUMNS
                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_records' AND COLUMN_NAME = 'status');
@@ -105,6 +112,7 @@ BEGIN
     END IF;
 
     -- ---------- 新表：请假申请 ----------
+-- 新表 leave_requests：学生请假单（类型、起止时间、原因、状态、审批意见/人/时间），外键关联班级与学生。
     CREATE TABLE IF NOT EXISTS leave_requests (
         id BIGINT NOT NULL AUTO_INCREMENT,
         classroom_id BIGINT NOT NULL,
@@ -125,6 +133,7 @@ BEGIN
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
     -- ---------- 新表：补签申诉 ----------
+-- 新表 makeup_appeals：补签申诉单（关联场次与学生、原因、状态、原状态、目标状态、更正后状态、审批信息）。
     CREATE TABLE IF NOT EXISTS makeup_appeals (
         id BIGINT NOT NULL AUTO_INCREMENT,
         session_id BIGINT NOT NULL,
@@ -145,6 +154,7 @@ BEGIN
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
     -- ---------- 新表：动态二维码令牌 ----------
+-- 新表 session_qr_tokens：动态二维码令牌（session_id、唯一 token、过期时间），供教师端动态二维码轮换与学生扫码签到校验。
     CREATE TABLE IF NOT EXISTS session_qr_tokens (
         id BIGINT NOT NULL AUTO_INCREMENT,
         session_id BIGINT NOT NULL,
@@ -163,6 +173,7 @@ DELIMITER ;
 CALL apply_attendance_v2();
 DROP PROCEDURE IF EXISTS apply_attendance_v2;
 
+-- 文件结尾：可选的验收核对查询（仅注释示例，不实际执行）。
 -- 验收核对（可选）：
 -- SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE FROM information_schema.COLUMNS
 --  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_records';

@@ -1,3 +1,6 @@
+// 文件作用：请假单数据访问接口，提供学生/教师/班级维度的列表查询、按时间区间查已批准请假、审批/撤销加锁读取与删班批量清理。
+// 关联入口：LeaveService（提交/撤销/审批/列表/覆盖场次）、ClassroomService（删班清理）。
+// 【答辩定位：请假】
 package com.example.ble_attendance_backend.repository;
 
 import com.example.ble_attendance_backend.entity.LeaveRequest;
@@ -12,6 +15,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+// 派生查询组：按学生查请假（创建时间倒序，可按班级过滤）；按班级查请假（可按状态过滤）；按教师查其班级请假（可按状态过滤）。
 public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long> {
     List<LeaveRequest> findByStudentIdOrderByCreatedAtDesc(Long studentId);
     List<LeaveRequest> findByStudentIdAndClassroomIdOrderByCreatedAtDesc(Long studentId, Long classroomId);
@@ -20,6 +24,7 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
     List<LeaveRequest> findByClassroomTeacherIdOrderByCreatedAtDesc(Long teacherId);
     List<LeaveRequest> findByClassroomTeacherIdAndStatusOrderByCreatedAtDesc(Long teacherId, LeaveStatus status);
 
+// findOverlappingApproved：查询某学生在某班已批准且时间区间与 [start, end] 有交集的请假单，用于新建场次或审批通过时自动覆盖考勤为 LEAVE。
     @Query("select l from LeaveRequest l where l.classroom.id = :classroomId and l.student.id = :studentId "
             + "and l.status = :status and l.startAt <= :end and l.endAt >= :start")
     List<LeaveRequest> findOverlappingApproved(@Param("classroomId") Long classroomId,
@@ -38,6 +43,7 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
     @Query("select l from LeaveRequest l where l.id = :leaveId")
     Optional<LeaveRequest> findByIdForUpdate(@Param("leaveId") Long leaveId);
 
+// deleteByClassroomId：删班时批量删除该班全部请假单。
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from LeaveRequest l where l.classroom.id = :classroomId")
     int deleteByClassroomId(@Param("classroomId") Long classroomId);

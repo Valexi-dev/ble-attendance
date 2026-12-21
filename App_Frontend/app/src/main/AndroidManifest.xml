@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 文件作用：Android 应用清单，声明权限、Application 主题以及 Activity / Service / ContentProvider 组件；BroadcastReceiver 未在清单静态声明。 -->
+<!-- 关联入口：MainActivity 为启动页；XlsxExportService 为导出绑定式 Service；ExportFileProvider 负责把缓存 Excel 以 content:// 分享给其他应用；XlsxExportResultReceiver 在 XlsxExportClient.kt 中运行时动态注册。 -->
+<!-- 组件说明：MainActivity 是 Activity；XlsxExportService 是 Service；ExportFileProvider 是 ContentProvider；BroadcastReceiver 无静态 receiver 声明，XlsxExportClient.kt 中的 XlsxExportResultReceiver 在 exportAndShareXlsx 中运行时 registerReceiver 注册并在 finally 中注销，仅接收本应用导出结果。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+<!-- 网络权限：访问后端 Spring Boot 接口（登录、班级、签到等）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+<!-- 相机权限：用于扫码签到（扫描教师端动态二维码）；相机硬件非必需，平板无相机也能安装。 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+<!-- Application 配置：usesCleartextTraffic=true 允许 http 明文访问局域网/服务器后端；主题使用 Compose 的 Theme.BLE_APP。 -->
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -15,6 +21,7 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.BLE_APP">
+<!-- 【答辩定位：Activity】MainActivity：唯一 Activity，exported=true 且带 MAIN/LAUNCHER，作为桌面图标启动入口。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -25,9 +32,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+<!-- 【答辩定位：Service】XlsxExportService：同进程绑定式 Service，exported=false 仅应用内可用，负责在 IO 线程写缓存 Excel 并广播结果。 -->
         <service
             android:name=".export.XlsxExportService"
             android:exported="false" />
+<!-- 【答辩定位：ContentProvider】ExportFileProvider：继承 FileProvider 的自定义 ContentProvider，authority 为 ${applicationId}.fileprovider，exported=false，仅通过临时读授权把 cache/exports 下的文件 URI 分享给系统分享面板。 -->
         <provider
             android:name=".export.ExportFileProvider"
             android:authorities="${applicationId}.fileprovider"
